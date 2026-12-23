@@ -34,7 +34,7 @@ local Drawing = Drawing or {}
 local player = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
 
-local BASE_URL = "https://raw.githubusercontent.com/VoidYBA/ripizitiy/main/"
+local BASE_URL = "https://raw.githubusercontent.com/VoidYBA/ripizitiy2/main/"
 
 if game.PlaceId ~= 2809202155 then
     warn("[Pride Hub] Внимание! Ты инжектишь скрипт не в YBA.")
@@ -72,6 +72,7 @@ local config = {
     ESP_Chams = false,
     ESP_ChamsOutline = true,
     ESP_StunnedIndicator = true,
+    ESP_Skeleton = false,
     HideNick_Enabled = false,
     HideNick_Text = "Pride Hub",
     Watermark_Enabled = true,
@@ -792,6 +793,12 @@ Pride.ThreeDOff = loadModule("3doff")
 Pride.SkinChanger = loadModule("skinchanger")
 Pride.Finishers = loadModule("finishers")
 Pride.Emotes = loadModule("emotes")
+Pride.StandPilot = loadModule("pilot")
+
+if Pride.ESP then
+    if Pride.ESP.Start then Pride.ESP.Start() end
+    if Pride.ESP.Set then Pride.ESP.Set(config.ESP_Enabled) end
+end
 
 local PlayerTab = Window:Tab({ Title = "Player 🏃", Icon = "user" })
 local ModifiersTab = Window:Tab({ Title = "Modifiers ✨", Icon = "sparkles" })
@@ -799,6 +806,136 @@ local VisualsTab = Window:Tab({ Title = "Visuals 👁", Icon = "eye" })
 local AutofarmTab = Window:Tab({ Title = "Autofarm 🌾", Icon = "leaf" })
 local SkinChangerTab = Window:Tab({ Title = "Skin Changer 🎨", Icon = "palette" })
 local SettingsTab = Window:Tab({ Title = "Settings ⚙", Icon = "settings" })
+
+local ChowderTextures = {
+    { name = "Cosmic",  id = "5837152878" },
+    { name = "YBA",     id = "16989979226" },
+    { name = "Rainbow", id = "2845339141" },
+    { name = "Nurik",   id = "8301494574" },
+}
+local chowderActive = false
+local chowderSurfaces = {}
+local chowderOriginalDecals = {}
+local chowderOriginalParts = {}
+local chowderCurrentTexture = "5837152878"
+local chowderTileSize = 128
+local chowderTexSize = 1024
+local chowderFaces = {Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left, Enum.NormalId.Right, Enum.NormalId.Top, Enum.NormalId.Bottom}
+
+local function clearChowder()
+    for part, guis in pairs(chowderSurfaces) do
+        if part and part.Parent then
+            for _, gui in ipairs(guis) do
+                if gui and gui.Parent then gui:Destroy() end
+            end
+        end
+    end
+    chowderSurfaces = {}
+    for decal, transp in pairs(chowderOriginalDecals) do
+        if decal and decal.Parent then decal.Transparency = transp end
+    end
+    chowderOriginalDecals = {}
+    for part, data in pairs(chowderOriginalParts) do
+        if part and part.Parent then
+            part.Transparency = data.transparency
+            part.Color = data.color
+        end
+    end
+    chowderOriginalParts = {}
+end
+
+local function createChowderForPart(part, textureId)
+    local guis = {}
+    for _, face in ipairs(chowderFaces) do
+        local sg = Instance.new("SurfaceGui")
+        sg.Name = "PrideChowderSG"
+        sg.Face = face
+        sg.AlwaysOnTop = true
+        sg.LightInfluence = 0
+        sg.Brightness = 1
+        sg.PixelsPerStud = 64
+        sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+        sg.Parent = part
+        local il = Instance.new("ImageLabel")
+        il.Name = "PrideChowderImg"
+        il.BackgroundTransparency = 1
+        il.Size = UDim2.new(1, 0, 1, 0)
+        il.Image = "rbxassetid://" .. textureId
+        il.ScaleType = Enum.ScaleType.Tile
+        il.TileSize = UDim2.new(0, chowderTileSize, 0, chowderTileSize)
+        il.ImageRectSize = Vector2.new(chowderTexSize, chowderTexSize)
+        il.ImageRectOffset = Vector2.new(0, 0)
+        il.Parent = sg
+        table.insert(guis, sg)
+    end
+    return guis
+end
+
+local function applyChowderToCharacter(char, textureId)
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            if not chowderOriginalParts[part] then
+                chowderOriginalParts[part] = { transparency = part.Transparency, color = part.Color }
+            end
+            part.Transparency = 0
+            for _, child in ipairs(part:GetChildren()) do
+                if (child:IsA("Decal") or child:IsA("Texture")) and child.Name ~= "PrideChowderSG" then
+                    if chowderOriginalDecals[child] == nil then
+                        chowderOriginalDecals[child] = child.Transparency
+                    end
+                    child.Transparency = 1
+                end
+            end
+            local existing = part:FindFirstChild("PrideChowderSG")
+            if existing then
+                for _, c in ipairs(part:GetChildren()) do
+                    if c.Name == "PrideChowderSG" then c:Destroy() end
+                end
+            end
+            chowderSurfaces[part] = createChowderForPart(part, textureId)
+        end
+    end
+end
+
+local function refreshChowder()
+    clearChowder()
+    if not chowderActive then return end
+    local char = player.Character
+    if not char then return end
+    applyChowderToCharacter(char, chowderCurrentTexture)
+end
+
+local function updateChowderScreenSpace()
+    local camera = Workspace.CurrentCamera
+    if not camera then return end
+    local vp = camera.ViewportSize
+    if vp.X <= 0 or vp.Y <= 0 then return end
+    for part, guis in pairs(chowderSurfaces) do
+        if part and part.Parent then
+            local pos, onScreen = camera:WorldToViewportPoint(part.Position)
+            if onScreen then
+                local ox = (pos.X % chowderTileSize)
+                local oy = (pos.Y % chowderTileSize)
+                for _, sg in ipairs(guis) do
+                    if sg and sg.Parent then
+                        local il = sg:FindFirstChild("PrideChowderImg")
+                        if il then
+                            il.ImageRectOffset = Vector2.new(ox, oy)
+                        end
+                    end
+                end
+            else
+                for _, sg in ipairs(guis) do
+                    if sg and sg.Parent then
+                        local il = sg:FindFirstChild("PrideChowderImg")
+                        if il then il.ImageRectOffset = Vector2.new(0, 0) end
+                    end
+                end
+            end
+        end
+    end
+end
 
 local PlayerSection1 = PlayerTab:Section({ Title = "Move Stacking Boxing Shuffle" })
 PlayerSection1:Toggle({ Title = "Enable MS Shuffle", Value = config.Enabled, Callback = function(v) config.Enabled = v saveConfig() end })
@@ -964,6 +1101,25 @@ if Pride.Emotes then
     end })
 end
 
+if Pride.StandPilot then
+    local StandPilotSection = PlayerTab:Section({ Title = "Stand Pilot" })
+    StandPilotSection:Button({ Title = "Toggle Stand", Callback = function()
+        Pride.StandPilot.ToggleStand()
+    end })
+    StandPilotSection:Toggle({ Title = "Stand Pilot", Value = false, Callback = function(enabled)
+        Pride.StandPilot.SetEnabled(enabled)
+    end })
+    StandPilotSection:Slider({ Title = "Walk Speed", Min = 1, Max = 100, Step = 1, Default = 16, Callback = function(value)
+        Pride.StandPilot.SetWalkSpeed(value)
+    end })
+    StandPilotSection:Slider({ Title = "Run Speed", Min = 1, Max = 150, Step = 1, Default = 44, Callback = function(value)
+        Pride.StandPilot.SetRunSpeed(value)
+    end })
+    StandPilotSection:Toggle({ Title = "Inf Pilot Range", Value = false, Callback = function(enabled)
+        Pride.StandPilot.SetInfiniteRange(enabled)
+    end })
+end
+
 local ModSection1 = ModifiersTab:Section({ Title = "Star Finger 360" })
 ModSection1:Toggle({ Title = "Enable Star Finger 360", Value = config.SP_T_Enabled, Callback = function(v) config.SP_T_Enabled = v saveConfig() end })
 
@@ -1001,7 +1157,7 @@ ModSection4:Slider({ Title = "Idle Time", Min = 0, Max = 10, Step = 1, Default =
 local VisSection1 = VisualsTab:Section({ Title = "Player ESP" })
 VisSection1:Toggle({ Title = "Enable ESP", Value = config.ESP_Enabled, Callback = function(v)
     config.ESP_Enabled = v
-    if not v and Pride.ESP then Pride.ESP.ClearAll() end
+    if Pride.ESP and Pride.ESP.Set then Pride.ESP.Set(v) end
     saveConfig()
 end })
 VisSection1:Toggle({ Title = "Show HP", Value = config.ESP_ShowHP, Callback = function(v) config.ESP_ShowHP = v saveConfig() end })
@@ -1011,7 +1167,11 @@ VisSection1:Toggle({ Title = "Stunned Indicator", Value = config.ESP_StunnedIndi
 VisSection1:Toggle({ Title = "Chams", Value = config.ESP_Chams, Callback = function(v) config.ESP_Chams = v saveConfig() end })
 VisSection1:Toggle({ Title = "Chams Outline", Value = config.ESP_ChamsOutline, Callback = function(v)
     config.ESP_ChamsOutline = v
-    if Pride.ESP then Pride.ESP.SetChamsOutline(v) end
+    if Pride.ESP and Pride.ESP.SetChamsOutline then Pride.ESP.SetChamsOutline(v) end
+    saveConfig()
+end })
+VisSection1:Toggle({ Title = "Skeleton ESP", Value = config.ESP_Skeleton, Callback = function(v)
+    config.ESP_Skeleton = v
     saveConfig()
 end })
 VisSection1:Toggle({ Title = "Enable Tracker", Value = config.Tracker_Enabled, Callback = function(v) config.Tracker_Enabled = v saveConfig() end })
@@ -1339,12 +1499,6 @@ end)
 
 task.spawn(function()
     while task.wait(1) do
-        if config.ESP_Enabled and Pride.ESP then
-            for _, p in ipairs(Players:GetPlayers()) do Pride.ESP.Update(p) end
-            Pride.ESP.UpdateText()
-        elseif Pride.ESP then
-            for _, p in ipairs(Players:GetPlayers()) do Pride.ESP.Update(p) end
-        end
         if config.HideNick_Enabled then hideNick() end
     end
 end)
@@ -1831,13 +1985,17 @@ _G.PrideHubUnload = function()
     if Pride.ThreeDOff then Pride.ThreeDOff.Cleanup() end
     if Pride.SFE then Pride.SFE.Clear() end
     if Pride.Barrage then Pride.Barrage.Reset() end
-    if Pride.ESP then Pride.ESP.ClearAll() end
+    if Pride.ESP then
+        if Pride.ESP.Cleanup then Pride.ESP.Cleanup() elseif Pride.ESP.ClearAll then Pride.ESP.ClearAll() end
+    end
     if Pride.SkinChanger then Pride.SkinChanger.Cleanup() end
     if Pride.Finishers then Pride.Finishers.Cleanup() end
     if Pride.Emotes then Pride.Emotes.Cleanup() end
+    if Pride.StandPilot then Pride.StandPilot.Cleanup() end
     if noclipConnection then pcall(function() noclipConnection:Disconnect() end) end
     if infJumpConn then pcall(function() infJumpConn:Disconnect() end) end
     if aspectConn then pcall(function() aspectConn:Disconnect() end) end
+    pcall(clearChowderDecals)
 end
 
 local function applyFPSCap(cap)
@@ -1856,5 +2014,10 @@ _G.VoidYBAFarm = {
         if Pride.SkinChanger then Pride.SkinChanger.Cleanup() end
         if Pride.Finishers then Pride.Finishers.Cleanup() end
         if Pride.Emotes then Pride.Emotes.Cleanup() end
-    end
+        if Pride.StandPilot then Pride.StandPilot.Cleanup() end
+        if Pride.ESP then
+            if Pride.ESP.Cleanup then Pride.ESP.Cleanup() elseif Pride.ESP.ClearAll then Pride.ESP.ClearAll() end
+        end
+        pcall(clearChowderDecals)
+    end,
 }

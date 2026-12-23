@@ -1,6 +1,23 @@
 Pride = Pride or {}
 Pride.AutoFarm = {}
 
+if type(hookmetamethod) == "function" and type(newcclosure) == "function" then
+    pcall(function()
+        if not _G.VoidYBA_TPHookInstalled then
+            _G.VoidYBA_TPHookInstalled = true
+            local original
+            original = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                local args = {...}
+                local method = getnamecallmethod()
+                if method == "InvokeServer" and args[1] == "idklolbrah2de" then
+                    return "  ___XP DE KEY"
+                end
+                return original(self, ...)
+            end))
+        end
+    end)
+end
+
 local enabled = false
 local farmCoroutine = nil
 local lockConnection = nil
@@ -192,7 +209,9 @@ local function autofarmLoop()
                         task.wait(cfg.TPSpeed or 1.0)
                         local prox = Pride.Utils.GetItemProximityPrompt(entry.item)
                         if prox then
-                            pcall(function() fireproximityprompt(prox) end)
+                            pcall(function()
+                                fireproximityprompt(prox)
+                            end)
                         end
                         local picked = waitForPickup(entry.item, 5)
                         if picked then
@@ -200,6 +219,7 @@ local function autofarmLoop()
                             local itemName = entry.name or entry.item.Name
                             table.insert(pickedItems, itemName)
                             lastPickedItem = itemName
+                            collected = true
                         end
                         currentTarget = nil
                     end
