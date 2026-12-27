@@ -34,7 +34,7 @@ local Drawing = Drawing or {}
 local player = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
 
-local BASE_URL = "https://raw.githubusercontent.com/VoidYBA/ripizitiy2/main/"
+local BASE_URL = "https://raw.githubusercontent.com/VoidYBA/ripizitiy/main/"
 
 if game.PlaceId ~= 2809202155 then
     warn("[Pride Hub] Внимание! Ты инжектишь скрипт не в YBA.")
