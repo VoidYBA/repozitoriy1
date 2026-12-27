@@ -1253,6 +1253,17 @@ local AutofarmSection2 = AutofarmTab:Section({ Title = "TP Settings" })
 AutofarmSection2:Slider({ Title = "TP Cooldown (s)", Min = 0, Max = 1, Step = 0.01, Default = AutofarmConfig.TPCooldown or 0.15, Callback = function(v) AutofarmConfig.TPCooldown = v saveAutofarmConfig() end })
 AutofarmSection2:Slider({ Title = "TP Offset", Min = 0, Max = 40, Step = 1, Default = AutofarmConfig.TPOffset, Callback = function(v) AutofarmConfig.TPOffset = v saveAutofarmConfig() end })
 AutofarmSection2:Slider({ Title = "TP Speed (s)", Min = 0.8, Max = 1.2, Step = 0.01, Default = AutofarmConfig.TPSpeed, Callback = function(v) AutofarmConfig.TPSpeed = math.floor(v * 100) / 100 saveAutofarmConfig() end })
+AutofarmSection2:Slider({
+    Title = "Pickup Delay (s)",
+    Min = 0,
+    Max = 5,
+    Step = 0.05,
+    Default = AutofarmConfig.PickupDelay or 0.5,
+    Callback = function(v)
+        AutofarmConfig.PickupDelay = v
+        saveAutofarmConfig()
+    end,
+})
 
 local AutofarmSection4 = AutofarmTab:Section({ Title = "Auto Sell" })
 AutofarmSection4:Toggle({ Title = "Auto Sell Loop", Value = AutofarmConfig.AutoSell, Callback = function(v)
