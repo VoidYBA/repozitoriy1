@@ -1,3 +1,4 @@
+-- Pride Hub init.lua — финальная версия
 if _G.PrideHubUnload then
     pcall(_G.PrideHubUnload)
     _G.PrideHubUnload = nil
@@ -29,6 +30,7 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local TeleportService = game:GetService("TeleportService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local CoreGui = game:GetService("CoreGui")
+local Stats = game:GetService("Stats")
 local Drawing = Drawing or {}
 
 local player = Players.LocalPlayer
@@ -37,13 +39,7 @@ local camera = Workspace.CurrentCamera
 local BASE_URL = "https://raw.githubusercontent.com/VoidYBA/ripizitiy/main/"
 
 if game.PlaceId ~= 2809202155 then
-    warn("[Pride Hub] Внимание! Ты инжектишь скрипт не в YBA.")
-    task.spawn(function()
-        task.wait(2)
-        if Window and Window.Notify then
-            Window:Notify({ Title = "Pride Hub", Content = "Ты инжектишь скрипт не в YBA! (ID: " .. game.PlaceId .. ")", Duration = 5 })
-        end
-    end)
+    warn("[Pride Hub] Warning! You are injecting into a non-YBA game.")
 end
 
 local config = {
@@ -82,8 +78,9 @@ local config = {
     AutoBarrage_Time = 2,
     AutoBarrage_AutoAim = true,
     FOV_Enabled = false,
-    AutoBlock_Radius = 15,
     AutoBlock_IgnoreFriends = false,
+    AutoBlock_PingComp = false,
+    AutoBlock_HoldMs = 500,
     FOV_Value = 70,
     AspectRatio_Enabled = false,
     AspectRatio_Value = 0.8,
@@ -103,19 +100,32 @@ local config = {
     Aim_Bind = false,
     Aim_Mode = "Default",
     Aim_Key = "Q",
-    Aim_Part = "HumanoidRootPart"
+    Aim_Part = "HumanoidRootPart",
+    SkinChanger_Enabled = true,
+    SelfChams_Enabled = false,
+    SelfChams_Color = "255, 0, 0",
+    Trail_Enabled = false,
+    Trail_Type = "Cosmic",
+    Skybox_Preset = "None",
+    FunnyRun_Enabled = false,
+    AntiTimeStop_Enabled = false,
 }
 
 local configPath = "PrideHub_V13_Config.json"
+
+local function normalizeKey(k)
+    if type(k) ~= "string" then return nil end
+    k = k:gsub("%s+", "")
+    if #k == 0 then return nil end
+    return k:sub(1,1):upper() .. k:sub(2):lower()
+end
 
 local function saveConfig()
     if writefile then
         pcall(function()
             local toSave = {}
             for k, v in pairs(config) do
-                if k ~= "SFE_Targets" then
-                    toSave[k] = v
-                end
+                if k ~= "SFE_Targets" then toSave[k] = v end
             end
             writefile(configPath, HttpService:JSONEncode(toSave))
         end)
@@ -127,10 +137,12 @@ local function loadConfig()
         pcall(function()
             local decoded = HttpService:JSONDecode(readfile(configPath))
             for k, v in pairs(decoded) do
-                if config[k] ~= nil then
-                    config[k] = v
-                end
+                if config[k] ~= nil then config[k] = v end
             end
+            if config.FlyKey then config.FlyKey = normalizeKey(config.FlyKey) or "Z" end
+            if config.Key then config.Key = normalizeKey(config.Key) or "C" end
+            if config.HideGuiKey then config.HideGuiKey = normalizeKey(config.HideGuiKey) or "K" end
+            if config.Aim_Key then config.Aim_Key = normalizeKey(config.Aim_Key) or "Q" end
         end)
     end
 end
@@ -144,9 +156,7 @@ local function loadFriendsList()
     if friendsLoaded then return end
     task.spawn(function()
         pcall(function()
-            local success, pages = pcall(function()
-                return Players:GetFriendsAsync(player.UserId)
-            end)
+            local success, pages = pcall(function() return Players:GetFriendsAsync(player.UserId) end)
             if success and pages then
                 while true do
                     for _, friend in ipairs(pages:GetCurrentPage()) do
@@ -161,15 +171,14 @@ local function loadFriendsList()
     end)
 end
 
-if ignoreFriends and not friendsLoaded then
-    loadFriendsList()
-end
+if ignoreFriends and not friendsLoaded then loadFriendsList() end
 
-local OldSP_StandAnimId = "rbxassetid://6048287469"
-local OldSP_UserAnimId = "rbxassetid://6048287117"
+local OldSP_StandAnimId = "rbxassetid://16093054803"
+local OldSP_UserAnimId = "rbxassetid://16086513191"
 local InvisAnimId = "rbxassetid://72675993856360"
 local SP_T_KEY = "T"
 local DEFAULT_WALKSPEED = 16
+local DEFAULT_JUMPPOWER = 50
 local currentWeatherIndex = 1
 local weatherValues = {"Sunny", "Rainy", "Foggy", "Snowy"}
 local originalFOV = camera.FieldOfView
@@ -201,6 +210,12 @@ local aimTarget = nil
 local originalAimCFrame = nil
 local noclipEnabled = false
 local noclipConnection = nil
+local selfChamsConn = nil
+local standPilotFogConn = nil
+local standPilotFogActive = false
+local trailConn = nil
+local funnyRunConn = nil
+local skyboxPreset = nil
 
 local function getStandMorph()
     local living = Workspace:FindFirstChild("Living")
@@ -223,8 +238,6 @@ local function hasBoxingGloves()
 end
 
 local function doShuffle()
-    if not config.Enabled then return end
-    if config.RequireGloves and not hasBoxingGloves() then return end
     if tick() - lastDashTime < config.Cooldown then return end
     local character = player.Character
     if not character then return end
@@ -333,6 +346,12 @@ end
 local function enableFly()
     if FlyState.Enabled then return end
     FlyState.Enabled = true
+    local hum = getHumanoid()
+    if hum then
+        FlyState.OriginalWalkSpeed = hum.WalkSpeed
+        FlyState.OriginalJumpPower = hum.JumpPower
+        FlyState.OriginalUseJumpPower = hum.UseJumpPower
+    end
     for key in pairs(FlyState.Keys) do
         if UserInputService:IsKeyDown(Enum.KeyCode[key]) then FlyState.Keys[key] = 1 end
     end
@@ -394,7 +413,15 @@ local function disableFly()
     clearFlyConnections()
     disableFlyNoClip()
     local hum = getHumanoid()
-    if hum then hum.WalkSpeed = DEFAULT_WALKSPEED end
+    if hum then
+        hum.WalkSpeed = FlyState.OriginalWalkSpeed or DEFAULT_WALKSPEED
+        hum.JumpPower = FlyState.OriginalJumpPower or DEFAULT_JUMPPOWER
+        if FlyState.OriginalUseJumpPower ~= nil then
+            hum.UseJumpPower = FlyState.OriginalUseJumpPower
+        else
+            hum.UseJumpPower = true
+        end
+    end
 end
 
 local function setNoclip(state)
@@ -442,6 +469,7 @@ Pride.Camera = camera
 Pride.Drawing = Drawing
 Pride.SaveConfig = saveConfig
 Pride.LoadConfig = loadConfig
+Pride.NormalizeKey = normalizeKey
 Pride.GetStandMorph = getStandMorph
 Pride.HasBoxingGloves = hasBoxingGloves
 Pride.DoShuffle = doShuffle
@@ -459,6 +487,7 @@ Pride.LoadFriendsList = loadFriendsList
 Pride.SetIgnoreFriends = function(v) ignoreFriends = v config.AutoBlock_IgnoreFriends = v saveConfig() end
 Pride.GetIgnoreFriends = function() return ignoreFriends end
 Pride.DEFAULT_WALKSPEED = DEFAULT_WALKSPEED
+Pride.DEFAULT_JUMPPOWER = DEFAULT_JUMPPOWER
 Pride.OldSP_StandAnimId = OldSP_StandAnimId
 Pride.OldSP_UserAnimId = OldSP_UserAnimId
 Pride.InvisAnimId = InvisAnimId
@@ -566,16 +595,12 @@ task.spawn(function()
 end)
 Pride.Has2xInventory = has2xInventory
 
-Pride.Utils.GetMaxAmount = function(name)
-    return Pride.MaxItemAmounts[name] or 0
-end
-
+Pride.Utils.GetMaxAmount = function(name) return Pride.MaxItemAmounts[name] or 0 end
 Pride.Utils.IsItemFull = function(name)
     local cap = Pride.MaxItemAmounts[name]
     if not cap then return false end
     return Pride.Utils.CountItem(name) >= cap
 end
-
 Pride.Utils.GetItemPosition = function(item)
     if item:IsA("Model") then
         local mesh = item:FindFirstChildWhichIsA("MeshPart", true)
@@ -590,7 +615,6 @@ Pride.Utils.GetItemPosition = function(item)
     end
     return nil
 end
-
 Pride.Utils.GetItemProximityPrompt = function(item)
     if not item then return nil end
     if item:IsA("Model") then
@@ -605,16 +629,12 @@ Pride.Utils.GetItemProximityPrompt = function(item)
     end
     return nil
 end
-
 Pride.Utils.GetItemName = function(item)
     if not item then return "" end
     local prox = Pride.Utils.GetItemProximityPrompt(item)
-    if prox and prox.ObjectText and prox.ObjectText ~= "" then
-        return prox.ObjectText
-    end
+    if prox and prox.ObjectText and prox.ObjectText ~= "" then return prox.ObjectText end
     return item.Name
 end
-
 Pride.Utils.IsItemAvailable = function(item)
     if not item or not item.Parent then return false end
     if item:IsA("Model") then
@@ -627,13 +647,11 @@ Pride.Utils.IsItemAvailable = function(item)
     end
     return false
 end
-
 Pride.Utils.GetItemFolder = function()
     local spawns = workspace:FindFirstChild("Item_Spawns")
     if not spawns then return nil end
     return spawns:FindFirstChild("Items")
 end
-
 Pride.Utils.GetAllItems = function()
     local folder = Pride.Utils.GetItemFolder()
     if not folder then return {} end
@@ -651,22 +669,11 @@ Pride.Utils.GetAllItems = function()
 end
 
 local AutofarmConfig = {
-    FPSCap = 60,
-    RenderDistance = 5,
-    RemoveTrees = false,
-    ServerHop = false,
-    TPOffset = 10,
-    TPSpeed = 1.0,
-    TPCooldown = 0.15,
-    AutoSell = false,
-    WebhookURL = "",
-    CameraInItem = false,
-    ShowClock = true,
-    OptLowGraphics = false,
-    OptDisableShadows = false,
-    OptRemoveParticles = false,
-    OptRemoveWeather = false,
-    AutoReconnect = false,
+    FPSCap = 60, RenderDistance = 5, RemoveTrees = false, ServerHop = false,
+    TPOffset = 10, TPSpeed = 1.0, TPCooldown = 0.15, AutoSell = false,
+    WebhookURL = "", CameraInItem = false, ShowClock = true,
+    OptLowGraphics = false, OptDisableShadows = false, OptRemoveParticles = false,
+    OptRemoveWeather = false, AutoReconnect = false,
 }
 
 local AutoSellItems = {}
@@ -684,14 +691,10 @@ local AUTOFARM_CONFIG_FILE = "pride_autofarm_config.json"
 
 local function loadAutofarmConfig()
     if isfile and isfile(AUTOFARM_CONFIG_FILE) then
-        local ok, data = pcall(function()
-            return HttpService:JSONDecode(readfile(AUTOFARM_CONFIG_FILE))
-        end)
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(AUTOFARM_CONFIG_FILE)) end)
         if ok and type(data) == "table" then
             for k, v in pairs(data) do
-                if k ~= "AutoSellItems" and k ~= "AutoCollectItems" then
-                    AutofarmConfig[k] = v
-                end
+                if k ~= "AutoSellItems" and k ~= "AutoCollectItems" then AutofarmConfig[k] = v end
             end
             if type(data.AutoSellItems) == "table" then
                 for k, v in pairs(data.AutoSellItems) do AutoSellItems[k] = v end
@@ -709,9 +712,7 @@ local function saveAutofarmConfig()
         for k, v in pairs(AutofarmConfig) do out[k] = v end
         out.AutoSellItems = AutoSellItems
         out.AutoCollectItems = AutoCollectItems
-        pcall(function()
-            writefile(AUTOFARM_CONFIG_FILE, HttpService:JSONEncode(out))
-        end)
+        pcall(function() writefile(AUTOFARM_CONFIG_FILE, HttpService:JSONEncode(out)) end)
     end
 end
 loadAutofarmConfig()
@@ -735,9 +736,9 @@ end
 local AIRFLOW_LIBRARY_URL = "https://raw.githubusercontent.com/VoidYBA/gulya/refs/heads/main/airflownewrep"
 local libraryOk, AirflowLibrary = pcall(function()
     local source = game:HttpGet(AIRFLOW_LIBRARY_URL)
-    assert(type(source) == "string" and #source > 0, "The Airflow library returned an empty response")
+    assert(type(source) == "string" and #source > 0, "empty")
     local chunk, compileError = loadstring(source)
-    assert(chunk, compileError or "Could not compile Airflow library")
+    assert(chunk, compileError or "compile error")
     return chunk()
 end)
 
@@ -762,9 +763,7 @@ local Window = AirflowLibrary:CreateWindow({
     KeepOnScreen = true,
     MaxNotifications = 4,
     Loading = {
-        Enabled = true,
-        Duration = 1.1,
-        Title = "Pride Hub",
+        Enabled = true, Duration = 1.1, Title = "Pride Hub",
         Text = "Preparing Pride Hub",
         Steps = { "Loading components", "Building controls", "Ready" },
     },
@@ -794,158 +793,184 @@ Pride.SkinChanger = loadModule("skinchanger")
 Pride.Finishers = loadModule("finishers")
 Pride.Emotes = loadModule("emotes")
 Pride.StandPilot = loadModule("pilot")
+Pride.TeleportSpots = loadModule("teleportspots")
+Pride.PlayersTab = loadModule("players")
+Pride.AntiTimeStop = loadModule("antitimestop")
 
 if Pride.ESP then
-    if Pride.ESP.Start then Pride.ESP.Start() end
-    if Pride.ESP.Set then Pride.ESP.Set(config.ESP_Enabled) end
+    if Pride.ESP.Start then pcall(Pride.ESP.Start) end
+    if Pride.ESP.Set then pcall(Pride.ESP.Set, config.ESP_Enabled) end
+end
+
+if config.Fly_Enabled then
+    task.spawn(function()
+        task.wait(0.5)
+        if not FlyState.Enabled then enableFly() end
+    end)
 end
 
 local PlayerTab = Window:Tab({ Title = "Player 🏃", Icon = "user" })
+local PlayersTab = Window:Tab({ Title = "Players 👥", Icon = "users" })
 local ModifiersTab = Window:Tab({ Title = "Modifiers ✨", Icon = "sparkles" })
 local VisualsTab = Window:Tab({ Title = "Visuals 👁", Icon = "eye" })
 local AutofarmTab = Window:Tab({ Title = "Autofarm 🌾", Icon = "leaf" })
 local SkinChangerTab = Window:Tab({ Title = "Skin Changer 🎨", Icon = "palette" })
-local SettingsTab = Window:Tab({ Title = "Settings ⚙", Icon = "settings" })
+local TeleportTab = Window:Tab({ Title = "Teleport 🌀", Icon = "map-pin" })
 
-local ChowderTextures = {
-    { name = "Cosmic",  id = "5837152878" },
-    { name = "YBA",     id = "16989979226" },
-    { name = "Rainbow", id = "2845339141" },
-    { name = "Nurik",   id = "8301494574" },
-}
-local chowderActive = false
-local chowderSurfaces = {}
-local chowderOriginalDecals = {}
-local chowderOriginalParts = {}
-local chowderCurrentTexture = "5837152878"
-local chowderTileSize = 128
-local chowderTexSize = 1024
-local chowderFaces = {Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left, Enum.NormalId.Right, Enum.NormalId.Top, Enum.NormalId.Bottom}
-
-local function clearChowder()
-    for part, guis in pairs(chowderSurfaces) do
-        if part and part.Parent then
-            for _, gui in ipairs(guis) do
-                if gui and gui.Parent then gui:Destroy() end
+-- ===== Self Chams =====
+local function applySelfChams()
+    if selfChamsConn then selfChamsConn:Disconnect() selfChamsConn = nil end
+    if not config.SelfChams_Enabled then return end
+    local col = config.SelfChams_Color or "255, 0, 0"
+    local r, g, b = col:match("(%d+),%s*(%d+),%s*(%d+)")
+    local color = Color3.fromRGB(tonumber(r) or 255, tonumber(g) or 0, tonumber(b) or 0)
+    selfChamsConn = RunService.RenderStepped:Connect(function()
+        local char = player.Character
+        if not char then return end
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.Material = Enum.Material.ForceField
+                part.Color = color
             end
         end
-    end
-    chowderSurfaces = {}
-    for decal, transp in pairs(chowderOriginalDecals) do
-        if decal and decal.Parent then decal.Transparency = transp end
-    end
-    chowderOriginalDecals = {}
-    for part, data in pairs(chowderOriginalParts) do
-        if part and part.Parent then
-            part.Transparency = data.transparency
-            part.Color = data.color
-        end
-    end
-    chowderOriginalParts = {}
+    end)
 end
 
-local function createChowderForPart(part, textureId)
-    local guis = {}
-    for _, face in ipairs(chowderFaces) do
-        local sg = Instance.new("SurfaceGui")
-        sg.Name = "PrideChowderSG"
-        sg.Face = face
-        sg.AlwaysOnTop = true
-        sg.LightInfluence = 0
-        sg.Brightness = 1
-        sg.PixelsPerStud = 64
-        sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-        sg.Parent = part
-        local il = Instance.new("ImageLabel")
-        il.Name = "PrideChowderImg"
-        il.BackgroundTransparency = 1
-        il.Size = UDim2.new(1, 0, 1, 0)
-        il.Image = "rbxassetid://" .. textureId
-        il.ScaleType = Enum.ScaleType.Tile
-        il.TileSize = UDim2.new(0, chowderTileSize, 0, chowderTileSize)
-        il.ImageRectSize = Vector2.new(chowderTexSize, chowderTexSize)
-        il.ImageRectOffset = Vector2.new(0, 0)
-        il.Parent = sg
-        table.insert(guis, sg)
-    end
-    return guis
-end
-
-local function applyChowderToCharacter(char, textureId)
+local function disableSelfChams()
+    if selfChamsConn then selfChamsConn:Disconnect() selfChamsConn = nil end
+    local char = player.Character
     if not char then return end
     for _, part in ipairs(char:GetDescendants()) do
         if part:IsA("BasePart") then
-            if not chowderOriginalParts[part] then
-                chowderOriginalParts[part] = { transparency = part.Transparency, color = part.Color }
-            end
-            part.Transparency = 0
-            for _, child in ipairs(part:GetChildren()) do
-                if (child:IsA("Decal") or child:IsA("Texture")) and child.Name ~= "PrideChowderSG" then
-                    if chowderOriginalDecals[child] == nil then
-                        chowderOriginalDecals[child] = child.Transparency
-                    end
-                    child.Transparency = 1
-                end
-            end
-            local existing = part:FindFirstChild("PrideChowderSG")
-            if existing then
-                for _, c in ipairs(part:GetChildren()) do
-                    if c.Name == "PrideChowderSG" then c:Destroy() end
-                end
-            end
-            chowderSurfaces[part] = createChowderForPart(part, textureId)
+            part.Material = Enum.Material.Plastic
+            part.Color = Color3.fromRGB(255, 255, 255)
         end
     end
 end
 
-local function refreshChowder()
-    clearChowder()
-    if not chowderActive then return end
-    local char = player.Character
-    if not char then return end
-    applyChowderToCharacter(char, chowderCurrentTexture)
-end
-
-local function updateChowderScreenSpace()
-    local camera = Workspace.CurrentCamera
-    if not camera then return end
-    local vp = camera.ViewportSize
-    if vp.X <= 0 or vp.Y <= 0 then return end
-    for part, guis in pairs(chowderSurfaces) do
-        if part and part.Parent then
-            local pos, onScreen = camera:WorldToViewportPoint(part.Position)
-            if onScreen then
-                local ox = (pos.X % chowderTileSize)
-                local oy = (pos.Y % chowderTileSize)
-                for _, sg in ipairs(guis) do
-                    if sg and sg.Parent then
-                        local il = sg:FindFirstChild("PrideChowderImg")
-                        if il then
-                            il.ImageRectOffset = Vector2.new(ox, oy)
-                        end
-                    end
-                end
+-- ===== Trail =====
+local function applyTrail()
+    pcall(function()
+        if trailConn then trailConn:Disconnect() trailConn = nil end
+        if not config.Trail_Enabled then return end
+        local trailType = config.Trail_Type or "Cosmic"
+        trailConn = RunService.RenderStepped:Connect(function()
+            local char = player.Character
+            if not char then return end
+            local root = char:FindFirstChild("HumanoidRootPart")
+            if not root then return end
+            local trail = root:FindFirstChild("PrideTrail")
+            if not trail then
+                trail = Instance.new("Trail")
+                trail.Name = "PrideTrail"
+                local a0 = Instance.new("Attachment", root)
+                local a1 = Instance.new("Attachment", root)
+                a0.Position = Vector3.new(0, 0.5, 0)
+                a1.Position = Vector3.new(0, -0.5, 0)
+                trail.Attachment0 = a0
+                trail.Attachment1 = a1
+                trail.Parent = root
+            end
+            if trailType == "Cosmic" then
+                trail.Color = ColorSequence.new(Color3.fromRGB(120, 80, 255), Color3.fromRGB(255, 100, 255))
+            elseif trailType == "Rainbow" then
+                local t = tick()
+                local r = (math.sin(t) + 1) / 2
+                local g = (math.sin(t + 2) + 1) / 2
+                local b = (math.sin(t + 4) + 1) / 2
+                trail.Color = ColorSequence.new(Color3.fromRGB(r*255, g*255, b*255))
             else
-                for _, sg in ipairs(guis) do
-                    if sg and sg.Parent then
-                        local il = sg:FindFirstChild("PrideChowderImg")
-                        if il then il.ImageRectOffset = Vector2.new(0, 0) end
-                    end
-                end
+                trail.Color = ColorSequence.new(Color3.new(1, 1, 1))
             end
-        end
-    end
+            trail.Transparency = NumberSequence.new(0, 1)
+        end)
+    end)
 end
 
+local function disableTrail()
+    pcall(function()
+        if trailConn then trailConn:Disconnect() trailConn = nil end
+        local char = player.Character
+        if char then
+            local root = char:FindFirstChild("HumanoidRootPart")
+            if root then
+                local trail = root:FindFirstChild("PrideTrail")
+                if trail then trail:Destroy() end
+            end
+        end
+    end)
+end
+
+-- ===== Sky Preset =====
+local function applySkyPreset(preset)
+    pcall(function()
+        if skyboxPreset then pcall(function() skyboxPreset:Destroy() end) skyboxPreset = nil end
+        if preset == "None" then
+            Lighting.FogColor = Color3.fromRGB(192, 192, 192)
+            Lighting.FogStart = 0
+            Lighting.FogEnd = 1000
+            Lighting.Ambient = Color3.fromRGB(70, 70, 70)
+            return
+        end
+        local sky = Instance.new("Sky")
+        sky.Parent = Lighting
+        sky.SkyboxBk = "rbxassetid://159454299"
+        sky.SkyboxDn = "rbxassetid://159454296"
+        sky.SkyboxFt = "rbxassetid://159454293"
+        sky.SkyboxLf = "rbxassetid://159454286"
+        sky.SkyboxRt = "rbxassetid://159454300"
+        sky.SkyboxUp = "rbxassetid://159454288"
+        if preset == "Cosmic" then
+            Lighting.FogColor = Color3.fromRGB(40, 20, 80)
+            Lighting.FogStart = 0
+            Lighting.FogEnd = 500
+            Lighting.Ambient = Color3.fromRGB(80, 40, 140)
+        elseif preset == "White" then
+            Lighting.FogColor = Color3.new(1, 1, 1)
+            Lighting.FogStart = 0
+            Lighting.FogEnd = 1000
+            Lighting.Ambient = Color3.new(1, 1, 1)
+        elseif preset == "Red" then
+            Lighting.FogColor = Color3.fromRGB(150, 20, 20)
+            Lighting.FogStart = 0
+            Lighting.FogEnd = 600
+            Lighting.Ambient = Color3.fromRGB(150, 20, 20)
+        elseif preset == "Dark" then
+            Lighting.FogColor = Color3.new(0, 0, 0)
+            Lighting.FogStart = 0
+            Lighting.FogEnd = 300
+            Lighting.Ambient = Color3.new(0, 0, 0)
+            Lighting.OutdoorAmbient = Color3.new(0, 0, 0)
+        end
+        skyboxPreset = sky
+    end)
+end
+
+-- ===== Autofarm fallback =====
+if not Pride.AutoFarm then Pride.AutoFarm = { Start = function() end, Stop = function() end, IsEnabled = function() return false end } end
+if not Pride.AutoSell then Pride.AutoSell = { Start = function() end, Stop = function() end } end
+if not Pride.AutoBuy then Pride.AutoBuy = { Start = function() end, Stop = function() end } end
+
+-- ===== Player sections =====
 local PlayerSection1 = PlayerTab:Section({ Title = "Move Stacking Boxing Shuffle" })
 PlayerSection1:Toggle({ Title = "Enable MS Shuffle", Value = config.Enabled, Callback = function(v) config.Enabled = v saveConfig() end })
 PlayerSection1:Toggle({ Title = "Require Gloves", Value = config.RequireGloves, Callback = function(v) config.RequireGloves = v saveConfig() end })
 PlayerSection1:Slider({ Title = "Cooldown", Min = 0.1, Max = 5, Step = 0.1, Default = config.Cooldown, Callback = function(v) config.Cooldown = v saveConfig() end })
-PlayerSection1:Input({ Title = "Shuffle Keybind", Value = config.Key, Placeholder = "Key", Callback = function(v) config.Key = v saveConfig() end })
+PlayerSection1:Input({ Title = "Shuffle Keybind", Value = config.Key, Placeholder = "Key", Callback = function(v)
+    config.Key = normalizeKey(v) or "C"
+    saveConfig()
+end })
 
 local PlayerSection2 = PlayerTab:Section({ Title = "Fly" })
-PlayerSection2:Toggle({ Title = "Enable Fly", Value = config.Fly_Enabled, Callback = function(v) config.Fly_Enabled = v if v then enableFly() else disableFly() end saveConfig() end })
-PlayerSection2:Input({ Title = "Fly Keybind", Value = config.FlyKey, Placeholder = "Key", Callback = function(v) config.FlyKey = v saveConfig() end })
+PlayerSection2:Toggle({ Title = "Enable Fly", Value = config.Fly_Enabled, Callback = function(v)
+    config.Fly_Enabled = v
+    if v then enableFly() else disableFly() end
+    saveConfig()
+end })
+PlayerSection2:Input({ Title = "Fly Keybind", Value = config.FlyKey, Placeholder = "Key", Callback = function(v)
+    config.FlyKey = normalizeKey(v) or "Z"
+    saveConfig()
+end })
 PlayerSection2:Toggle({ Title = "Fly NoClip", Value = config.Fly_NoClip, Callback = function(v) config.Fly_NoClip = v saveConfig() end })
 PlayerSection2:Slider({ Title = "Fly Speed", Min = 0.1, Max = 5, Step = 0.1, Default = config.Fly_Speed, Callback = function(v) config.Fly_Speed = v saveConfig() end })
 
@@ -961,9 +986,6 @@ PlayerSection3:Toggle({ Title = "Enable Instant Jump", Value = config.InfJump_En
                 if hum then
                     hum.UseJumpPower = true
                     hum.JumpPower = 50
-                    if hum:GetState() == Enum.HumanoidStateType.Landed or hum:GetState() == Enum.HumanoidStateType.Running then
-                        hum.JumpPower = 50
-                    end
                 end
             end
         end)
@@ -974,33 +996,78 @@ PlayerSection3:Toggle({ Title = "Enable Instant Jump", Value = config.InfJump_En
 end })
 
 local PlayerSection4 = PlayerTab:Section({ Title = "Invisible" })
-PlayerSection4:Toggle({ Title = "Enable Invis", Value = config.Invis_Enabled, Callback = function(v)
-    config.Invis_Enabled = v
+local invisEnabled = false
+local invisConn = nil
+
+local function stopInvis()
+    invisEnabled = false
+    if invisConn then invisConn:Disconnect() invisConn = nil end
+    if invisTrack then pcall(function() invisTrack:Stop() end) invisTrack = nil end
     local char = player.Character
-    if not char then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum then return end
-    if v then
-        local anim = Instance.new("Animation")
-        anim.AnimationId = InvisAnimId
-        invisTrack = hum:LoadAnimation(anim)
-        invisTrack.Looped = true
-        invisTrack:Play()
-        invisTrack.TimePosition = 0.3
-        invisTrack:AdjustWeight(1, 0.2)
-        hum.WalkSpeed = 0
-        for _, part in ipairs(char:GetDescendants()) do
-            if part:IsA("BasePart") then part.CanCollide = false end
+    if char then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum.WalkSpeed = DEFAULT_WALKSPEED
         end
-    else
-        if invisTrack then invisTrack:Stop() invisTrack = nil end
-        hum.WalkSpeed = DEFAULT_WALKSPEED
         for _, part in ipairs(char:GetDescendants()) do
             if part:IsA("BasePart") then part.CanCollide = true end
         end
     end
-    saveConfig()
-end })
+end
+
+local function startInvis()
+    stopInvis()
+    invisEnabled = true
+    local char = player.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    local animator = hum:FindFirstChildOfClass("Animator")
+    if not animator then return end
+    local anim = Instance.new("Animation")
+    anim.AnimationId = InvisAnimId
+    pcall(function()
+        invisTrack = animator:LoadAnimation(anim)
+        invisTrack.Priority = Enum.AnimationPriority.Action
+        invisTrack.Looped = true
+        invisTrack:Play()
+        invisTrack.TimePosition = 0.3
+    end)
+    hum.WalkSpeed = 0
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then part.CanCollide = false end
+    end
+    invisConn = RunService.Heartbeat:Connect(function()
+        if not invisEnabled then return end
+        local c = player.Character
+        if not c then return end
+        local h = c:FindFirstChildOfClass("Humanoid")
+        if not h then return end
+        local a = h:FindFirstChildOfClass("Animator")
+        if not a then return end
+        local ok, tracks = pcall(function() return a:GetPlayingAnimationTracks() end)
+        if not ok or not tracks then return end
+        for _, track in ipairs(tracks) do
+            local id = ""
+            pcall(function()
+                if track.Animation then id = tostring(track.Animation.AnimationId) end
+            end)
+            if id ~= "" and not id:find(InvisAnimId) then
+                pcall(function() track:Stop(0) end)
+            end
+        end
+    end)
+end
+
+PlayerSection4:Toggle({
+    Title = "Enable Invis",
+    Value = config.Invis_Enabled,
+    Callback = function(v)
+        config.Invis_Enabled = v
+        if v then startInvis() else stopInvis() end
+        saveConfig()
+    end,
+})
 
 local PlayerSectionNoclip = PlayerTab:Section({ Title = "Noclip" })
 PlayerSectionNoclip:Toggle({ Title = "Enable Noclip", Value = false, Callback = function(v) setNoclip(v) end })
@@ -1021,12 +1088,23 @@ PlayerSection6:Toggle({ Title = "Ignore Friends", Value = ignoreFriends, Callbac
     saveConfig()
 end })
 PlayerSection6:Toggle({ Title = "Auto Block on NPC", Value = config.AutoBlock_NPC, Callback = function(v) config.AutoBlock_NPC = v saveConfig() end })
-PlayerSection6:Slider({ Title = "Scan Radius (Studs)", Min = 5, Max = 50, Step = 1, Default = config.AutoBlock_Radius, Callback = function(v) config.AutoBlock_Radius = v saveConfig() end })
+PlayerSection6:Toggle({ Title = "Ping Compensation", Value = config.AutoBlock_PingComp or false, Callback = function(v)
+    config.AutoBlock_PingComp = v
+    saveConfig()
+end })
+PlayerSection6:Slider({ Title = "Hold F (ms)", Min = 100, Max = 1500, Step = 50, Default = config.AutoBlock_HoldMs or 500, Callback = function(v)
+    if Pride.AutoBlock and Pride.AutoBlock.SetHoldMs then Pride.AutoBlock.SetHoldMs(v) end
+    config.AutoBlock_HoldMs = v
+    saveConfig()
+end })
 
 local PlayerSection8 = PlayerTab:Section({ Title = "Aim" })
 PlayerSection8:Toggle({ Title = "Enable Aim", Value = config.Aim_Enabled, Callback = function(v) config.Aim_Enabled = v saveConfig() end })
 PlayerSection8:Toggle({ Title = "Aim Bind", Value = config.Aim_Bind, Callback = function(v) config.Aim_Bind = v saveConfig() end })
-PlayerSection8:Input({ Title = "Aim Keybind", Value = config.Aim_Key, Placeholder = "Key", Callback = function(v) config.Aim_Key = v saveConfig() end })
+PlayerSection8:Input({ Title = "Aim Keybind", Value = config.Aim_Key, Placeholder = "Key", Callback = function(v)
+    config.Aim_Key = normalizeKey(v) or "Q"
+    saveConfig()
+end })
 PlayerSection8:Toggle({ Title = "Predict", Value = config.Aim_Predict, Callback = function(v) config.Aim_Predict = v saveConfig() end })
 PlayerSection8:Dropdown({ Title = "Aim Mode", Values = {"Default", "Silent"}, Default = config.Aim_Mode, Callback = function(v) config.Aim_Mode = v saveConfig() end })
 PlayerSection8:Dropdown({ Title = "Aim Part", Values = {"HumanoidRootPart", "Head"}, Default = config.Aim_Part, Callback = function(v) config.Aim_Part = v saveConfig() end })
@@ -1035,17 +1113,26 @@ local PlayerSection7 = PlayerTab:Section({ Title = "Sticky Fingers Exploit" })
 PlayerSection7:Toggle({ Title = "Enable SFE", Value = config.SFE_Enabled, Callback = function(v)
     config.SFE_Enabled = v
     if not v and Pride.SFE then Pride.SFE.Clear() end
+    if v and Pride.SFE then Pride.SFE.Start() end
     saveConfig()
 end })
 PlayerSection7:Toggle({ Title = "Auto Spam T, Z, X", Value = config.SFE_Spam, Callback = function(v) config.SFE_Spam = v saveConfig() end })
 
+local sfeSelected = {}
 local sfePlayerList = PlayerSection7:Dropdown({
     Title = "Select Players",
     Values = {},
     Multi = true,
     Callback = function(selected)
-        if Pride.SFE then Pride.SFE.SetTargets(selected) end
-    end
+        if type(selected) == "table" then
+            sfeSelected = selected
+        elseif type(selected) == "string" then
+            sfeSelected = { selected }
+        end
+        if Pride.SFE then
+            Pride.SFE.SetTargets(sfeSelected)
+        end
+    end,
 })
 
 local function refreshSfeDropdown()
@@ -1065,25 +1152,13 @@ end)
 local UnlockerSection = PlayerTab:Section({ Title = "Unlocker 🔓" })
 
 if Pride.Finishers then
-    UnlockerSection:Toggle({ Title = "Enable Finisher System", Value = true, Callback = function(v)
-        Pride.Finishers.SetEnabled(v)
-    end })
-    UnlockerSection:Slider({ Title = "Finisher Cooldown (s)", Min = 0, Max = 30, Step = 0.5, Default = 4, Callback = function(v)
-        Pride.Finishers.SetCooldown(v)
-    end })
-    UnlockerSection:Button({ Title = "Test Selected Finisher", Callback = function()
-        Pride.Finishers.Test()
-    end })
-
+    UnlockerSection:Toggle({ Title = "Enable Finisher System", Value = true, Callback = function(v) Pride.Finishers.SetEnabled(v) end })
+    UnlockerSection:Slider({ Title = "Finisher Cooldown (s)", Min = 0, Max = 30, Step = 0.5, Default = 4, Callback = function(v) Pride.Finishers.SetCooldown(v) end })
+    UnlockerSection:Button({ Title = "Test Selected Finisher", Callback = function() Pride.Finishers.Test() end })
     local finisherDropdown = UnlockerSection:Dropdown({
-        Title = "Selected Finisher",
-        Values = {},
-        Default = nil,
-        Callback = function(v)
-            Pride.Finishers.SetSelected(v)
-        end,
+        Title = "Selected Finisher", Values = {}, Default = nil,
+        Callback = function(v) Pride.Finishers.SetSelected(v) end,
     })
-
     local function refreshFinishersDropdown()
         local names = Pride.Finishers.FinisherNames
         if #names == 0 then return end
@@ -1093,67 +1168,380 @@ if Pride.Finishers then
 end
 
 if Pride.Emotes then
-    UnlockerSection:Button({ Title = "Unlock All YBA Emotes", Callback = function()
-        Pride.Emotes.UnlockAll()
-    end })
-    UnlockerSection:Button({ Title = "Hook Network (Emotes)", Callback = function()
-        Pride.Emotes.HookNetwork()
-    end })
+    UnlockerSection:Button({ Title = "Unlock All YBA Emotes", Callback = function() Pride.Emotes.UnlockAll() end })
+    UnlockerSection:Button({ Title = "Hook Network (Emotes)", Callback = function() Pride.Emotes.HookNetwork() end })
 end
 
 if Pride.StandPilot then
     local StandPilotSection = PlayerTab:Section({ Title = "Stand Pilot" })
-    StandPilotSection:Button({ Title = "Toggle Stand", Callback = function()
-        Pride.StandPilot.ToggleStand()
-    end })
+    StandPilotSection:Button({ Title = "Toggle Stand", Callback = function() Pride.StandPilot.ToggleStand() end })
     StandPilotSection:Toggle({ Title = "Stand Pilot", Value = false, Callback = function(enabled)
         Pride.StandPilot.SetEnabled(enabled)
+        if enabled then
+            standPilotFogActive = true
+            if not standPilotFogConn then
+                standPilotFogConn = RunService.Heartbeat:Connect(function()
+                    if standPilotFogActive then
+                        Lighting.FogEnd = 100000
+                        Lighting.FogStart = 100000
+                    end
+                end)
+            end
+        else
+            standPilotFogActive = false
+            if standPilotFogConn then standPilotFogConn:Disconnect() standPilotFogConn = nil end
+            Lighting.FogEnd = 1000
+            Lighting.FogStart = 0
+        end
     end })
-    StandPilotSection:Slider({ Title = "Walk Speed", Min = 1, Max = 100, Step = 1, Default = 16, Callback = function(value)
-        Pride.StandPilot.SetWalkSpeed(value)
-    end })
-    StandPilotSection:Slider({ Title = "Run Speed", Min = 1, Max = 150, Step = 1, Default = 44, Callback = function(value)
-        Pride.StandPilot.SetRunSpeed(value)
-    end })
-    StandPilotSection:Toggle({ Title = "Inf Pilot Range", Value = false, Callback = function(enabled)
-        Pride.StandPilot.SetInfiniteRange(enabled)
+    StandPilotSection:Slider({ Title = "Walk Speed", Min = 1, Max = 100, Step = 1, Default = 16, Callback = function(value) Pride.StandPilot.SetWalkSpeed(value) end })
+    StandPilotSection:Slider({ Title = "Run Speed", Min = 1, Max = 150, Step = 1, Default = 44, Callback = function(value) Pride.StandPilot.SetRunSpeed(value) end })
+    StandPilotSection:Toggle({ Title = "Inf Pilot Range", Value = false, Callback = function(enabled) Pride.StandPilot.SetInfiniteRange(enabled) end })
+end
+
+if Pride.TeleportSpots then
+    local tpSection = TeleportTab:Section({ Title = "Teleport Spots" })
+    for _, spot in ipairs(Pride.TeleportSpots.GetSpots()) do
+        tpSection:Button({
+            Title = spot.Name,
+            Callback = function() Pride.TeleportSpots.TeleportTo(spot.Name) end,
+        })
+    end
+end
+
+if Pride.PlayersTab then
+    pcall(function() Pride.PlayersTab.Build(PlayersTab) end)
+end
+
+Pride.StealSkin = loadModule("stealskin")
+if Pride.StealSkin and Pride.StealSkin.BuildGUI then
+    Pride.StealSkin.BuildGUI(ModifiersTab)
+end
+
+-- ===== Autofarm =====
+if not Pride.AutoFarm then
+    Pride.AutoFarm = { Start = function() end, Stop = function() end, IsEnabled = function() return false end, RandomTP = true }
+end
+if not Pride.AutoSell then Pride.AutoSell = { Start = function() end, Stop = function() end, IsEnabled = function() return false end } end
+if not Pride.AutoBuy then Pride.AutoBuy = { Start = function() end, Stop = function() end } end
+if not Pride.Utils then Pride.Utils = {} end
+if not Pride.Utils.SELL_ITEMS_DEFAULT then
+    Pride.Utils.SELL_ITEMS_DEFAULT = { "Gold Coin", "Rokakaka", "Pure Rokakaka", "Mysterious Arrow", "Diamond", "Ancient Scroll" }
+end
+
+local AutofarmSection1 = AutofarmTab:Section({ Title = "Farm Controls" })
+AutofarmSection1:Toggle({ Title = "Autofarm", Value = false, Callback = function(v)
+    if not Pride.AutoFarm then return end
+    if v then Pride.AutoFarm.Start() else Pride.AutoFarm.Stop() end
+end })
+AutofarmSection1:Toggle({ Title = "3D OFF (AFK Farm)", Value = false, Callback = function(v)
+    if Pride.ThreeDOff then Pride.ThreeDOff.Set(v) end
+end })
+AutofarmSection1:Toggle({ Title = "Camera in Item", Value = AutofarmConfig.CameraInItem, Callback = function(v)
+    AutofarmConfig.CameraInItem = v
+    saveAutofarmConfig()
+end })
+AutofarmSection1:Toggle({ Title = "Random TP", Value = true, Callback = function(v)
+    if Pride.AutoFarm then Pride.AutoFarm.RandomTP = v end
+end })
+AutofarmSection1:Toggle({ Title = "Auto Buy Lucky Arrow", Value = false, Callback = function(v)
+    if not Pride.AutoBuy then return end
+    if v then Pride.AutoBuy.Start() else Pride.AutoBuy.Stop() end
+end })
+
+local AutofarmSection2 = AutofarmTab:Section({ Title = "TP Settings" })
+AutofarmSection2:Slider({ Title = "TP Cooldown (s)", Min = 0, Max = 1, Step = 0.01, Default = AutofarmConfig.TPCooldown or 0.15, Callback = function(v) AutofarmConfig.TPCooldown = v saveAutofarmConfig() end })
+AutofarmSection2:Slider({ Title = "TP Offset", Min = 0, Max = 40, Step = 1, Default = AutofarmConfig.TPOffset, Callback = function(v) AutofarmConfig.TPOffset = v saveAutofarmConfig() end })
+AutofarmSection2:Slider({ Title = "TP Speed (s)", Min = 0.8, Max = 1.2, Step = 0.01, Default = AutofarmConfig.TPSpeed, Callback = function(v) AutofarmConfig.TPSpeed = math.floor(v * 100) / 100 saveAutofarmConfig() end })
+
+local AutofarmSection4 = AutofarmTab:Section({ Title = "Auto Sell" })
+AutofarmSection4:Toggle({ Title = "Auto Sell Loop", Value = AutofarmConfig.AutoSell, Callback = function(v)
+    AutofarmConfig.AutoSell = v
+    saveAutofarmConfig()
+    if not Pride.AutoSell then return end
+    if v then Pride.AutoSell.Start() else Pride.AutoSell.Stop() end
+end })
+AutofarmSection4:Input({ Title = "Webhook URL", Value = AutofarmConfig.WebhookURL or "", Placeholder = "https://discord.com/api/webhooks/...", Callback = function(text) AutofarmConfig.WebhookURL = text saveAutofarmConfig() end })
+for _, itemName in ipairs(Pride.Utils.SELL_ITEMS_DEFAULT) do
+    AutofarmSection4:Toggle({ Title = "Sell: " .. itemName, Value = AutoSellItems[itemName] ~= false, Callback = function(v) AutoSellItems[itemName] = v saveAutofarmConfig() end })
+end
+
+local AutofarmSection5 = AutofarmTab:Section({ Title = "Collect Items" })
+AutofarmSection5:Button({ Title = "ALL ON", Callback = function()
+    for _, itemName in ipairs(Pride.Utils.SELL_ITEMS_DEFAULT) do AutoCollectItems[itemName] = true end
+    saveAutofarmConfig()
+    Window:Notify({ Title = "Pride Hub", Content = "All collect items ON", Duration = 2 })
+end })
+AutofarmSection5:Button({ Title = "ALL OFF", Callback = function()
+    for _, itemName in ipairs(Pride.Utils.SELL_ITEMS_DEFAULT) do AutoCollectItems[itemName] = false end
+    saveAutofarmConfig()
+    Window:Notify({ Title = "Pride Hub", Content = "All collect items OFF", Duration = 2 })
+end })
+for _, itemName in ipairs(Pride.Utils.SELL_ITEMS_DEFAULT) do
+    AutofarmSection5:Toggle({ Title = "Collect: " .. itemName, Value = AutoCollectItems[itemName] ~= false, Callback = function(v) AutoCollectItems[itemName] = v saveAutofarmConfig() end })
+end
+
+-- ===== Old Boxing =====
+local ModSection2 = ModifiersTab:Section({ Title = "OLD YBA" })
+local oldBoxingEnabled = false
+local oldBoxingThread = nil
+local oldBoxingTracks = {}
+
+local function stopOldBoxing()
+    oldBoxingEnabled = false
+    if oldBoxingThread then pcall(function() task.cancel(oldBoxingThread) end) oldBoxingThread = nil end
+    for _, data in ipairs(oldBoxingTracks) do pcall(function() data.track:Stop() end) end
+    oldBoxingTracks = {}
+end
+
+local function startOldBoxing()
+    stopOldBoxing()
+    oldBoxingEnabled = true
+    oldBoxingThread = task.spawn(function()
+        while oldBoxingEnabled do
+            task.wait(0.25)
+            local char = player.Character
+            if char then
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    local animator = hum:FindFirstChildOfClass("Animator")
+                    if animator then
+                        local ok, tracks = pcall(function() return animator:GetPlayingAnimationTracks() end)
+                        if ok and tracks then
+                            for _, track in ipairs(tracks) do
+                                local id = ""
+                                pcall(function()
+                                    if track.Animation then id = tostring(track.Animation.AnimationId) end
+                                end)
+                                if id:find("11886827025") then
+                                    pcall(function() track:Stop(0) end)
+                                    local found = false
+                                    for _, data in ipairs(oldBoxingTracks) do
+                                        if data.id == OldBoxing_Replacement1 and data.track.IsPlaying then
+                                            data.track:AdjustSpeed(0.85)
+                                            found = true
+                                            break
+                                        end
+                                    end
+                                    if not found then
+                                        local anim = Instance.new("Animation")
+                                        anim.AnimationId = OldBoxing_Replacement1
+                                        local newTrack = animator:LoadAnimation(anim)
+                                        newTrack:Play()
+                                        newTrack:AdjustSpeed(0.85)
+                                        table.insert(oldBoxingTracks, {track = newTrack, id = OldBoxing_Replacement1})
+                                    end
+                                elseif id:find("11886825775") then
+                                    pcall(function() track:Stop(0) end)
+                                    local found = false
+                                    for _, data in ipairs(oldBoxingTracks) do
+                                        if data.id == OldBoxing_Replacement2 and data.track.IsPlaying then
+                                            data.track:AdjustSpeed(0.85)
+                                            found = true
+                                            break
+                                        end
+                                    end
+                                    if not found then
+                                        local anim = Instance.new("Animation")
+                                        anim.AnimationId = OldBoxing_Replacement2
+                                        local newTrack = animator:LoadAnimation(anim)
+                                        newTrack:Play()
+                                        newTrack:AdjustSpeed(0.85)
+                                        table.insert(oldBoxingTracks, {track = newTrack, id = OldBoxing_Replacement2})
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+ModSection2:Toggle({
+    Title = "Old Boxing Move's",
+    Value = config.OldBoxing_Enabled,
+    Callback = function(v)
+        config.OldBoxing_Enabled = v
+        if v then startOldBoxing() else stopOldBoxing() end
+        saveConfig()
+    end,
+})
+
+-- ===== Old SP =====
+local OLDSP_CHAR_ANIM = "rbxassetid://16086513191"
+local OLDSP_STAND_ANIM = "rbxassetid://16093054803"
+local YBA_IDLE_CHAR = "12798600931"
+local YBA_IDLE_STAND = "12798600038"
+
+local oldSPEnabled = false
+local oldSPThread = nil
+local oldSPTrack = nil
+local oldSPStandTrack = nil
+
+local function stopOldSP()
+    oldSPEnabled = false
+    if oldSPThread then pcall(function() task.cancel(oldSPThread) end) oldSPThread = nil end
+    if oldSPTrack then pcall(function() oldSPTrack:Stop() end) oldSPTrack = nil end
+    if oldSPStandTrack then pcall(function() oldSPStandTrack:Stop() end) oldSPStandTrack = nil end
+end
+
+local function startOldSP()
+    stopOldSP()
+    oldSPEnabled = true
+    oldSPThread = task.spawn(function()
+        while oldSPEnabled do
+            task.wait(0.1)
+            local char = player.Character
+            if char then
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    local animator = hum:FindFirstChildOfClass("Animator")
+                    if animator then
+                        local ok, tracks = pcall(function() return animator:GetPlayingAnimationTracks() end)
+                        if ok and tracks then
+                            for _, track in ipairs(tracks) do
+                                local id = ""
+                                pcall(function()
+                                    if track.Animation then id = tostring(track.Animation.AnimationId) end
+                                end)
+                                if id:find(YBA_IDLE_CHAR) then
+                                    pcall(function() track:Stop(0) end)
+                                    if not oldSPTrack or not oldSPTrack.IsPlaying then
+                                        local anim = Instance.new("Animation")
+                                        anim.AnimationId = OLDSP_CHAR_ANIM
+                                        oldSPTrack = animator:LoadAnimation(anim)
+                                        oldSPTrack.Priority = Enum.AnimationPriority.Action
+                                        oldSPTrack.Looped = true
+                                        oldSPTrack:Play()
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                local standMorph = getStandMorph()
+                if standMorph then
+                    local sHum = standMorph:FindFirstChildOfClass("Humanoid")
+                    if sHum then
+                        local sAnimator = sHum:FindFirstChildOfClass("Animator")
+                        if sAnimator then
+                            local ok, tracks = pcall(function() return sAnimator:GetPlayingAnimationTracks() end)
+                            if ok and tracks then
+                                for _, track in ipairs(tracks) do
+                                    local id = ""
+                                    pcall(function()
+                                        if track.Animation then id = tostring(track.Animation.AnimationId) end
+                                    end)
+                                    if id:find(YBA_IDLE_STAND) then
+                                        pcall(function() track:Stop(0) end)
+                                        if not oldSPStandTrack or not oldSPStandTrack.IsPlaying then
+                                            local anim = Instance.new("Animation")
+                                            anim.AnimationId = OLDSP_STAND_ANIM
+                                            oldSPStandTrack = sAnimator:LoadAnimation(anim)
+                                            oldSPStandTrack.Priority = Enum.AnimationPriority.Action
+                                            oldSPStandTrack.Looped = true
+                                            oldSPStandTrack:Play()
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+ModSection2:Toggle({
+    Title = "Old SP Enabled",
+    Value = config.OldSP_Enabled,
+    Callback = function(v)
+        config.OldSP_Enabled = v
+        if v then startOldSP() else stopOldSP() end
+        saveConfig()
+    end,
+})
+
+if Pride.AntiTimeStop then
+    local atsSection = ModifiersTab:Section({ Title = "Anti Time Stop" })
+    atsSection:Toggle({ Title = "Enable Anti Time Stop", Value = false, Callback = function(v)
+        if v then
+            if Pride.AntiTimeStop.Start then Pride.AntiTimeStop.Start() end
+        else
+            if Pride.AntiTimeStop.Stop then Pride.AntiTimeStop.Stop() end
+        end
     end })
 end
 
-local ModSection1 = ModifiersTab:Section({ Title = "Star Finger 360" })
-ModSection1:Toggle({ Title = "Enable Star Finger 360", Value = config.SP_T_Enabled, Callback = function(v) config.SP_T_Enabled = v saveConfig() end })
+-- ===== Funny Run =====
+local FunnyRunSection = ModifiersTab:Section({ Title = "Funny Run" })
+local funnyRunEnabled = false
+local funnyRunConn = nil
+local funnyRunReplaced = {}
 
-local ModSection2 = ModifiersTab:Section({ Title = "OLD YBA" })
-ModSection2:Toggle({ Title = "Old SP Enabled", Value = config.OldSP_Enabled, Callback = function(v)
-    config.OldSP_Enabled = v
-    if not v then
-        if oldSPTrack then oldSPTrack:Stop() oldSPTrack = nil end
-        if oldSPStandTrack then oldSPStandTrack:Stop() oldSPStandTrack = nil end
-    end
-    saveConfig()
-end })
-ModSection2:Toggle({ Title = "Old Boxing Move's", Value = config.OldBoxing_Enabled, Callback = function(v)
-    config.OldBoxing_Enabled = v
-    if not v then
-        for _, track in ipairs(oldBoxingTracks) do
-            pcall(function() track:Stop() end)
+local function stopFunnyRun()
+    if funnyRunConn then funnyRunConn:Disconnect() funnyRunConn = nil end
+    funnyRunReplaced = {}
+end
+
+local function startFunnyRun()
+    stopFunnyRun()
+    funnyRunConn = RunService.Heartbeat:Connect(function()
+        if not funnyRunEnabled then return end
+        local char = player.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if not animator then return end
+        local tracks = animator:GetPlayingAnimationTracks()
+        for _, track in ipairs(tracks) do
+            local id = ""
+            pcall(function()
+                if track.Animation then id = tostring(track.Animation.AnimationId) end
+            end)
+            if id ~= "" then
+                local cleanId = id:gsub("rbxassetid://", "")
+                if cleanId == "16030132755" then
+                    pcall(function() track:Stop(0) end)
+                    if not funnyRunReplaced[track] then
+                        funnyRunReplaced[track] = true
+                        local anim = Instance.new("Animation")
+                        anim.AnimationId = "rbxassetid://72675755818011"
+                        local newTrack
+                        pcall(function()
+                            newTrack = animator:LoadAnimation(anim)
+                            newTrack.Priority = Enum.AnimationPriority.Action
+                            newTrack.Looped = true
+                            newTrack:Play()
+                        end)
+                        if newTrack then
+                            newTrack.Stopped:Connect(function()
+                                funnyRunReplaced[track] = nil
+                            end)
+                        end
+                    end
+                end
+            end
         end
-        oldBoxingTracks = {}
-    end
-    saveConfig()
-end })
+    end)
+end
 
-local ModSection4 = ModifiersTab:Section({ Title = "BM After Kill" })
-ModSection4:Toggle({ Title = "Idle Enabled", Value = config.IdleEnabled, Callback = function(v)
-    config.IdleEnabled = v
-    if not v then
-        if idleTrack then idleTrack:Stop() idleTrack = nil end
-        idlePlaying = false
-    end
-    saveConfig()
-end })
-ModSection4:Slider({ Title = "Idle Time", Min = 0, Max = 10, Step = 1, Default = config.IdleTime, Callback = function(v) config.IdleTime = v saveConfig() end })
+FunnyRunSection:Toggle({
+    Title = "Enable Funny Run",
+    Value = config.FunnyRun_Enabled,
+    Callback = function(v)
+        config.FunnyRun_Enabled = v
+        funnyRunEnabled = v
+        if v then startFunnyRun() else stopFunnyRun() end
+        saveConfig()
+    end,
+})
 
+-- ===== Visuals =====
 local VisSection1 = VisualsTab:Section({ Title = "Player ESP" })
 VisSection1:Toggle({ Title = "Enable ESP", Value = config.ESP_Enabled, Callback = function(v)
     config.ESP_Enabled = v
@@ -1165,16 +1553,50 @@ VisSection1:Toggle({ Title = "Show Stand", Value = config.ESP_ShowStand, Callbac
 VisSection1:Toggle({ Title = "Show Spec", Value = config.ESP_ShowSpec, Callback = function(v) config.ESP_ShowSpec = v saveConfig() end })
 VisSection1:Toggle({ Title = "Stunned Indicator", Value = config.ESP_StunnedIndicator, Callback = function(v) config.ESP_StunnedIndicator = v saveConfig() end })
 VisSection1:Toggle({ Title = "Chams", Value = config.ESP_Chams, Callback = function(v) config.ESP_Chams = v saveConfig() end })
-VisSection1:Toggle({ Title = "Chams Outline", Value = config.ESP_ChamsOutline, Callback = function(v)
-    config.ESP_ChamsOutline = v
-    if Pride.ESP and Pride.ESP.SetChamsOutline then Pride.ESP.SetChamsOutline(v) end
-    saveConfig()
-end })
-VisSection1:Toggle({ Title = "Skeleton ESP", Value = config.ESP_Skeleton, Callback = function(v)
-    config.ESP_Skeleton = v
-    saveConfig()
-end })
+VisSection1:Toggle({ Title = "Chams Outline", Value = config.ESP_ChamsOutline, Callback = function(v) config.ESP_ChamsOutline = v saveConfig() end })
+VisSection1:Toggle({ Title = "Skeleton ESP", Value = config.ESP_Skeleton, Callback = function(v) config.ESP_Skeleton = v saveConfig() end })
 VisSection1:Toggle({ Title = "Enable Tracker", Value = config.Tracker_Enabled, Callback = function(v) config.Tracker_Enabled = v saveConfig() end })
+
+local SelfChamsSection = VisualsTab:Section({ Title = "Self Chams" })
+SelfChamsSection:Toggle({ Title = "Enable Self Chams", Value = config.SelfChams_Enabled, Callback = function(v)
+    config.SelfChams_Enabled = v
+    if v then applySelfChams() else disableSelfChams() end
+    saveConfig()
+end })
+SelfChamsSection:Input({ Title = "Color (R,G,B)", Value = config.SelfChams_Color, Callback = function(text)
+    config.SelfChams_Color = text
+    if config.SelfChams_Enabled then applySelfChams() end
+    saveConfig()
+end })
+
+local TrailSection = VisualsTab:Section({ Title = "Trail" })
+TrailSection:Toggle({ Title = "Enable Trail", Value = config.Trail_Enabled, Callback = function(v)
+    config.Trail_Enabled = v
+    if v then applyTrail() else disableTrail() end
+    saveConfig()
+end })
+TrailSection:Dropdown({
+    Title = "Trail Type",
+    Values = {"Cosmic", "Rainbow", "White"},
+    Default = config.Trail_Type,
+    Callback = function(v)
+        config.Trail_Type = v
+        if config.Trail_Enabled then applyTrail() end
+        saveConfig()
+    end,
+})
+
+local SkyPresetSection = VisualsTab:Section({ Title = "Sky Preset" })
+SkyPresetSection:Dropdown({
+    Title = "Sky Preset",
+    Values = {"None", "Cosmic", "White", "Red", "Dark"},
+    Default = config.Skybox_Preset,
+    Callback = function(v)
+        config.Skybox_Preset = v
+        applySkyPreset(v)
+        saveConfig()
+    end,
+})
 
 local VisSection2 = VisualsTab:Section({ Title = "Hide Name" })
 VisSection2:Toggle({ Title = "Enable Hide Name", Value = config.HideNick_Enabled, Callback = function(v)
@@ -1215,6 +1637,63 @@ end })
 
 local VisSection6 = VisualsTab:Section({ Title = "Item ESP" })
 VisSection6:Toggle({ Title = "Enable Item ESP", Value = config.ItemESP_Enabled, Callback = function(v) config.ItemESP_Enabled = v saveConfig() end })
+
+local WatermarkGui = Instance.new("ScreenGui")
+WatermarkGui.Name = "PrideWatermark"
+WatermarkGui.ResetOnSpawn = false
+WatermarkGui.Enabled = config.Watermark_Enabled
+WatermarkGui.Parent = player:WaitForChild("PlayerGui")
+_G.PrideGui = WatermarkGui
+
+local WMFrame = Instance.new("Frame")
+WMFrame.Size = UDim2.new(0, 320, 0, 34)
+WMFrame.Position = UDim2.new(0, 10, 0, 10)
+WMFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+WMFrame.BackgroundTransparency = 0.55
+WMFrame.BorderSizePixel = 0
+WMFrame.Parent = WatermarkGui
+local wmCorner = Instance.new("UICorner")
+wmCorner.CornerRadius = UDim.new(0, 6)
+wmCorner.Parent = WMFrame
+
+local WMText = Instance.new("TextLabel")
+WMText.Size = UDim2.new(1, -12, 1, 0)
+WMText.Position = UDim2.new(0, 8, 0, 0)
+WMText.BackgroundTransparency = 1
+WMText.Text = "Pride Hub " .. player.Name .. " | 0 ms | 0 FPS"
+WMText.TextColor3 = Color3.fromRGB(255, 255, 255)
+WMText.Font = Enum.Font.GothamMedium
+WMText.TextSize = 16
+WMText.TextXAlignment = Enum.TextXAlignment.Left
+WMText.Parent = WMFrame
+
+local BlockTimerGui = Instance.new("ScreenGui")
+BlockTimerGui.Name = "PrideBlockTimer"
+BlockTimerGui.ResetOnSpawn = false
+BlockTimerGui.Parent = player:WaitForChild("PlayerGui")
+
+local BTRect = Instance.new("Frame")
+BTRect.Size = UDim2.new(0, 150, 0, 30)
+BTRect.Position = UDim2.new(0.5, -75, 0, 35)
+BTRect.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+BTRect.BackgroundTransparency = 0.5
+BTRect.BorderSizePixel = 0
+BTRect.Visible = false
+BTRect.Parent = BlockTimerGui
+local btCorner = Instance.new("UICorner")
+btCorner.CornerRadius = UDim.new(0, 15)
+btCorner.Parent = BTRect
+
+local BTText = Instance.new("TextLabel")
+BTText.Size = UDim2.new(1, 0, 1, 0)
+BTText.BackgroundTransparency = 1
+BTText.Text = "Barrage"
+BTText.TextColor3 = Color3.new(1, 0.3, 0.3)
+BTText.Font = Enum.Font.GothamBold
+BTText.TextSize = 14
+BTText.Parent = BTRect
+
+if Pride.Barrage then Pride.Barrage.SetUI(BTText, BTRect) end
 
 local VisSection8 = VisualsTab:Section({ Title = "Watermark" })
 VisSection8:Toggle({ Title = "Enable Watermark", Value = config.Watermark_Enabled, Callback = function(v)
@@ -1260,11 +1739,7 @@ VisSection9:Button({ Title = "Delete Event Decore", Callback = function()
         if hallow then hallow:Destroy() deleted = true end
         local xmas = map:FindFirstChild("Christmas_Parts")
         if xmas then xmas:Destroy() deleted = true end
-        if deleted then
-            Window:Notify({ Title = "Pride Hub", Content = "Deleted Decor!", Duration = 3 })
-        else
-            Window:Notify({ Title = "Pride Hub", Content = "NO EVENT NOW", Duration = 3 })
-        end
+        Window:Notify({ Title = "Pride Hub", Content = deleted and "Deleted Decor!" or "NO EVENT NOW", Duration = 3 })
     end
 end })
 VisSection9:Button({ Title = "Change Weather", Callback = function()
@@ -1293,165 +1768,35 @@ VisSection11:Toggle({ Title = "Enable Boost FPS", Value = config.BoostFPS_Enable
 end })
 
 if Pride.SkinChanger then
-    local skinTabSection = SkinChangerTab:Section({ Title = "Select Stand" })
-    skinTabSection:Dropdown({
-        Title = "Stand",
-        Values = Pride.SkinChanger.GetStandNames(),
-        Default = Pride.SkinChanger.GetStandNames()[1],
-        Callback = function(selected)
-            Pride.SkinChanger.ApplyByStand(selected)
+    local skinTabSection = SkinChangerTab:Section({ Title = "Skin Changer" })
+    skinTabSection:Toggle({
+        Title = "Enable Skin Changer",
+        Value = config.SkinChanger_Enabled,
+        Callback = function(v)
+            config.SkinChanger_Enabled = v
+            Pride.SkinChanger.SetActive(v)
+            saveConfig()
         end,
     })
-
-    local skinButtonsSection = SkinChangerTab:Section({ Title = "Skins" })
-    for _, skin in ipairs(Pride.SkinChanger.SKINS_CONFIG) do
-        local hasId = skin.Id and skin.Id ~= ""
-        skinButtonsSection:Button({
-            Title = hasId and skin.Name or (skin.Name .. " — No skin yet"),
-            Callback = function()
-                Pride.SkinChanger.Apply(skin.Name)
-            end,
-        })
+    local skinStandNames = Pride.SkinChanger.GetStandNames()
+    local skinsByStand = Pride.SkinChanger.GetSkinsByStand()
+    for _, standName in ipairs(skinStandNames) do
+        local section = SkinChangerTab:Section({ Title = standName })
+        local skins = skinsByStand[standName]
+        if skins and #skins > 0 then
+            for _, skin in ipairs(skins) do
+                section:Button({
+                    Title = skin.Name,
+                    Callback = function() Pride.SkinChanger.Apply(skin.Name) end,
+                })
+            end
+        end
     end
-
     local skinOrigBtn = SkinChangerTab:Section({ Title = "Reset" })
-    skinOrigBtn:Button({
-        Title = "Original Stand (Off)",
-        Callback = function()
-            Pride.SkinChanger.Clear()
-        end,
-    })
+    skinOrigBtn:Button({ Title = "Original Stand (Off)", Callback = function() Pride.SkinChanger.Clear() end })
 end
 
-local SettingsSection = SettingsTab:Section({ Title = "GUI Settings" })
-SettingsSection:Input({ Title = "Hide GUI Keybind", Value = config.HideGuiKey, Callback = function(k) config.HideGuiKey = k saveConfig() end })
-
-local AutofarmSection1 = AutofarmTab:Section({ Title = "Farm Controls" })
-AutofarmSection1:Toggle({ Title = "Autofarm", Value = false, Callback = function(v)
-    if not Pride.AutoFarm then return end
-    if v then Pride.AutoFarm.Start() else Pride.AutoFarm.Stop() end
-end })
-AutofarmSection1:Toggle({ Title = "3D OFF (AFK Farm)", Value = false, Callback = function(v)
-    if Pride.ThreeDOff then Pride.ThreeDOff.Set(v) end
-end })
-AutofarmSection1:Toggle({ Title = "Camera in Item", Value = AutofarmConfig.CameraInItem, Callback = function(v)
-    AutofarmConfig.CameraInItem = v
-    saveAutofarmConfig()
-end })
-AutofarmSection1:Toggle({ Title = "Random TP", Value = true, Callback = function(v)
-    if Pride.AutoFarm then Pride.AutoFarm.RandomTP = v end
-end })
-AutofarmSection1:Toggle({ Title = "Auto Buy Lucky Arrow", Value = false, Callback = function(v)
-    if not Pride.AutoBuy then return end
-    if v then Pride.AutoBuy.Start() else Pride.AutoBuy.Stop() end
-end })
-
-local AutofarmSection2 = AutofarmTab:Section({ Title = "TP Settings" })
-AutofarmSection2:Slider({ Title = "TP Cooldown (s)", Min = 0, Max = 1, Step = 0.01, Default = AutofarmConfig.TPCooldown or 0.15, Callback = function(v)
-    AutofarmConfig.TPCooldown = v
-    saveAutofarmConfig()
-end })
-AutofarmSection2:Slider({ Title = "TP Offset", Min = 0, Max = 40, Step = 1, Default = AutofarmConfig.TPOffset, Callback = function(v)
-    AutofarmConfig.TPOffset = v
-    saveAutofarmConfig()
-end })
-AutofarmSection2:Slider({ Title = "TP Speed (s)", Min = 0.8, Max = 1.2, Step = 0.01, Default = AutofarmConfig.TPSpeed, Callback = function(v)
-    AutofarmConfig.TPSpeed = math.floor(v * 100) / 100
-    saveAutofarmConfig()
-end })
-
-local AutofarmSection4 = AutofarmTab:Section({ Title = "Auto Sell" })
-AutofarmSection4:Toggle({ Title = "Auto Sell Loop", Value = AutofarmConfig.AutoSell, Callback = function(v)
-    AutofarmConfig.AutoSell = v
-    saveAutofarmConfig()
-    if not Pride.AutoSell then return end
-    if v then Pride.AutoSell.Start() else Pride.AutoSell.Stop() end
-end })
-AutofarmSection4:Input({ Title = "Webhook URL", Value = AutofarmConfig.WebhookURL or "", Placeholder = "https://discord.com/api/webhooks/...", Callback = function(text)
-    AutofarmConfig.WebhookURL = text
-    saveAutofarmConfig()
-end })
-
-for _, itemName in ipairs(Pride.Utils.SELL_ITEMS_DEFAULT) do
-    AutofarmSection4:Toggle({ Title = "Sell: " .. itemName, Value = AutoSellItems[itemName] ~= false, Callback = function(v)
-        AutoSellItems[itemName] = v
-        saveAutofarmConfig()
-    end })
-end
-
-local AutofarmSection5 = AutofarmTab:Section({ Title = "Collect Items" })
-AutofarmSection5:Button({ Title = "ALL ON", Callback = function()
-    for _, itemName in ipairs(Pride.Utils.SELL_ITEMS_DEFAULT) do AutoCollectItems[itemName] = true end
-    saveAutofarmConfig()
-    Window:Notify({ Title = "Pride Hub", Content = "All collect items ON", Duration = 2 })
-end })
-AutofarmSection5:Button({ Title = "ALL OFF", Callback = function()
-    for _, itemName in ipairs(Pride.Utils.SELL_ITEMS_DEFAULT) do AutoCollectItems[itemName] = false end
-    saveAutofarmConfig()
-    Window:Notify({ Title = "Pride Hub", Content = "All collect items OFF", Duration = 2 })
-end })
-for _, itemName in ipairs(Pride.Utils.SELL_ITEMS_DEFAULT) do
-    AutofarmSection5:Toggle({ Title = "Collect: " .. itemName, Value = AutoCollectItems[itemName] ~= false, Callback = function(v)
-        AutoCollectItems[itemName] = v
-        saveAutofarmConfig()
-    end })
-end
-
-local WatermarkGui = Instance.new("ScreenGui")
-WatermarkGui.Name = "PrideWatermark"
-WatermarkGui.ResetOnSpawn = false
-WatermarkGui.Enabled = config.Watermark_Enabled
-WatermarkGui.Parent = player:WaitForChild("PlayerGui")
-_G.PrideGui = WatermarkGui
-
-local WMFrame = Instance.new("Frame")
-WMFrame.Size = UDim2.new(0, 250, 0, 30)
-WMFrame.Position = UDim2.new(0.5, -125, 0, 0)
-WMFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-WMFrame.BackgroundTransparency = 0.5
-WMFrame.BorderSizePixel = 0
-WMFrame.Parent = WatermarkGui
-local wmCorner = Instance.new("UICorner")
-wmCorner.CornerRadius = UDim.new(0, 15)
-wmCorner.Parent = WMFrame
-
-local WMText = Instance.new("TextLabel")
-WMText.Size = UDim2.new(1, 0, 1, 0)
-WMText.BackgroundTransparency = 1
-WMText.Text = "Pride Hub | 00:00 | 0ms | 60 FPS"
-WMText.TextColor3 = Color3.new(1, 1, 1)
-WMText.Font = Enum.Font.GothamBold
-WMText.TextSize = 12
-WMText.Parent = WMFrame
-
-local BlockTimerGui = Instance.new("ScreenGui")
-BlockTimerGui.Name = "PrideBlockTimer"
-BlockTimerGui.ResetOnSpawn = false
-BlockTimerGui.Parent = player:WaitForChild("PlayerGui")
-
-local BTRect = Instance.new("Frame")
-BTRect.Size = UDim2.new(0, 150, 0, 30)
-BTRect.Position = UDim2.new(0.5, -75, 0, 35)
-BTRect.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-BTRect.BackgroundTransparency = 0.5
-BTRect.BorderSizePixel = 0
-BTRect.Visible = false
-BTRect.Parent = BlockTimerGui
-local btCorner = Instance.new("UICorner")
-btCorner.CornerRadius = UDim.new(0, 15)
-btCorner.Parent = BTRect
-
-local BTText = Instance.new("TextLabel")
-BTText.Size = UDim2.new(1, 0, 1, 0)
-BTText.BackgroundTransparency = 1
-BTText.Text = "Barrage"
-BTText.TextColor3 = Color3.new(1, 0.3, 0.3)
-BTText.Font = Enum.Font.GothamBold
-BTText.TextSize = 14
-BTText.Parent = BTRect
-
-if Pride.Barrage then Pride.Barrage.SetUI(BTText, BTRect) end
-
+-- ===== Hide Nick =====
 local function hideNick()
     local targetName = player.Name
     local replacement = config.HideNick_Text
@@ -1465,7 +1810,6 @@ local function hideNick()
 end
 
 local hideNickConn = nil
-
 local function enableHideNick()
     if hideNickConn then return end
     hideNickConn = Workspace.DescendantAdded:Connect(function(obj)
@@ -1479,26 +1823,46 @@ local function enableHideNick()
         end
     end)
 end
-
 local function disableHideNick()
     if hideNickConn then hideNickConn:Disconnect() hideNickConn = nil end
 end
-
 if config.HideNick_Enabled then enableHideNick() end
 
+-- ===== FPS + watermark =====
+local fpsFrames = 0
+local fpsLast = os.clock()
+RunService.RenderStepped:Connect(function()
+    fpsFrames = fpsFrames + 1
+end)
+
+local function getPingData()
+    local ping = 0
+    pcall(function()
+        local net = Stats and Stats.Network
+        if net and net.ServerStatsItem then
+            local item = net.ServerStatsItem["Data Ping"]
+            if item then ping = tonumber(item:GetValue()) or 0 end
+        end
+    end)
+    return ping
+end
+
 task.spawn(function()
-    while task.wait(1) do
+    while true do
+        task.wait(2)
         if config.Watermark_Enabled then
-            local time = os.date("%H:%M")
-            local ping = player:GetNetworkPing() * 1000
-            local fps = math.floor(1 / RunService.RenderStepped:Wait())
-            WMText.Text = string.format("Pride Hub | %s | %dms | %d FPS", time, math.floor(ping), fps)
+            local now = os.clock()
+            local fps = math.floor(fpsFrames / math.max(now - fpsLast, 0.001))
+            fpsFrames = 0
+            fpsLast = now
+            local ping = getPingData()
+            WMText.Text = string.format("Pride Hub %s | %d ms | %d FPS", player.Name, math.floor(ping), fps)
         end
     end
 end)
 
 task.spawn(function()
-    while task.wait(1) do
+    while task.wait(2) do
         if config.HideNick_Enabled then hideNick() end
     end
 end)
@@ -1527,17 +1891,21 @@ task.spawn(function()
 end)
 
 task.spawn(function()
-    while task.wait(0.05) do
+    while task.wait(0.1) do
         if Pride.Barrage then
             Pride.Barrage.Check()
             Pride.Barrage.UpdateUI()
         end
         if Pride.AutoBlock then Pride.AutoBlock.Check() end
+        if config.SFE_Enabled and Pride.SFE then
+            if Pride.SFE.Check then Pride.SFE.Check() end
+            if config.SFE_Spam and Pride.SFE.Spam then Pride.SFE.Spam() end
+        end
     end
 end)
 
 task.spawn(function()
-    while task.wait(0.1) do
+    while task.wait(0.25) do
         if config.OldBoxing_Enabled then
             local char = player.Character
             if char then
@@ -1581,11 +1949,53 @@ task.spawn(function()
             end
         else
             if #oldBoxingTracks > 0 then
-                for _, data in ipairs(oldBoxingTracks) do
-                    pcall(function() data.track:Stop() end)
-                end
+                for _, data in ipairs(oldBoxingTracks) do pcall(function() data.track:Stop() end) end
                 oldBoxingTracks = {}
             end
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.25) do
+        if config.OldSP_Enabled then
+            local char = player.Character
+            if char then
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
+                        local id = tostring(track.Animation.AnimationId)
+                        if id:find(OldSP_UserAnimId) then
+                            if not oldSPTrack or not oldSPTrack.IsPlaying then
+                                local anim = Instance.new("Animation")
+                                anim.AnimationId = OldSP_UserAnimId
+                                oldSPTrack = hum:LoadAnimation(anim)
+                                oldSPTrack:Play()
+                            end
+                        end
+                    end
+                end
+                local standMorph = getStandMorph()
+                if standMorph then
+                    local sHum = standMorph:FindFirstChildOfClass("Humanoid")
+                    if sHum then
+                        for _, track in ipairs(sHum:GetPlayingAnimationTracks()) do
+                            local id = tostring(track.Animation.AnimationId)
+                            if id:find(OldSP_StandAnimId) then
+                                if not oldSPStandTrack or not oldSPStandTrack.IsPlaying then
+                                    local anim = Instance.new("Animation")
+                                    anim.AnimationId = OldSP_StandAnimId
+                                    oldSPStandTrack = sHum:LoadAnimation(anim)
+                                    oldSPStandTrack:Play()
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        else
+            if oldSPTrack then pcall(function() oldSPTrack:Stop() end) oldSPTrack = nil end
+            if oldSPStandTrack then pcall(function() oldSPStandTrack:Stop() end) oldSPStandTrack = nil end
         end
     end
 end)
@@ -1595,429 +2005,104 @@ RunService.Heartbeat:Connect(function(dt)
     if char then
         local hum = char:FindFirstChildOfClass("Humanoid")
         if config.Invis_Enabled and hum then
-            for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
-                if track.Animation.AnimationId ~= InvisAnimId then track:Stop(0) end
-            end
-            if not invisTrack or not invisTrack.IsPlaying then
-                local anim = Instance.new("Animation")
-                anim.AnimationId = InvisAnimId
-                invisTrack = hum:LoadAnimation(anim)
-                invisTrack.Looped = true
-                invisTrack:Play()
-                invisTrack:AdjustWeight(1, 0)
-            end
-            invisTrack.TimePosition = 0.3
-        end
-        if config.IdleEnabled and hum then
-            local hrp = char:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                if hum.MoveDirection.Magnitude > 0.1 or hum.JumpPower > 0 then
-                    idleTimer = 0
-                    if idleTrack then idleTrack:Stop() idleTrack = nil idlePlaying = false end
-                else
-                    idleTimer = idleTimer + dt
-                    if idleTimer >= config.IdleTime and not idlePlaying then
-                        if not idleTrack then
-                            local anim = Instance.new("Animation")
-                            anim.AnimationId = config.IdleAnimId
-                            idleTrack = hum:LoadAnimation(anim)
-                            idleTrack.Looped = true
-                        end
-                        idleTrack:Play()
-                        idleTrack:AdjustWeight(1, 0)
-                        idlePlaying = true
-                    end
-                    if idlePlaying and idleTrack then
-                        idleTrack:AdjustWeight(1, 0)
-                        if not idleTrack.IsPlaying then idleTrack:Play() end
-                    end
-                end
-            end
-        else
-            if idlePlaying and idleTrack then
-                idleTrack:Stop() idleTrack = nil idlePlaying = false
-            end
-        end
-        if config.OldSP_Enabled then
-            local standMorph = getStandMorph()
-            if standMorph then
-                local hum = standMorph:FindFirstChildOfClass("Humanoid")
-                if hum then
-                    if not oldSPStandTrack or not oldSPStandTrack.IsPlaying then
-                        if oldSPStandTrack then oldSPStandTrack:Stop() end
-                        local anim = Instance.new("Animation")
-                        anim.AnimationId = OldSP_StandAnimId
-                        oldSPStandTrack = hum:LoadAnimation(anim)
-                        oldSPStandTrack.Looped = true
-                        oldSPStandTrack:Play()
-                        oldSPStandTrack:AdjustWeight(1, 0)
-                    end
-                end
-                if char then
-                    local hum2 = char:FindFirstChildOfClass("Humanoid")
-                    if hum2 then
-                        if not oldSPTrack or not oldSPTrack.IsPlaying then
-                            if oldSPTrack then oldSPTrack:Stop() end
-                            local anim = Instance.new("Animation")
-                            anim.AnimationId = OldSP_UserAnimId
-                            oldSPTrack = hum2:LoadAnimation(anim)
-                            oldSPTrack.Looped = true
-                            oldSPTrack:Play()
-                            oldSPTrack:AdjustWeight(1, 0)
-                        end
-                    end
-                end
-            else
-                if oldSPTrack then oldSPTrack:Stop() oldSPTrack = nil end
-                if oldSPStandTrack then oldSPStandTrack:Stop() oldSPStandTrack = nil end
-            end
-        end
-    end
-    if config.Tracker_Enabled then
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= player and p.Character then
-                local hrp = p.Character:FindFirstChild("HumanoidRootPart")
-                if hrp then
-                    local screenPos, onScreen = camera:WorldToViewportPoint(hrp.Position)
-                    if onScreen then
-                        if not trackers[p] then
-                            trackers[p] = Drawing.new("Line")
-                            trackers[p].Thickness = 2
-                            trackers[p].Color = Color3.fromRGB(160, 80, 255)
-                            trackers[p].Transparency = 1
-                        end
-                        trackers[p].From = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y)
-                        trackers[p].To = Vector2.new(screenPos.X, screenPos.Y)
-                        trackers[p].Visible = true
-                    else
-                        if trackers[p] then trackers[p].Visible = false end
-                    end
-                end
-            end
-        end
-        for p, line in pairs(trackers) do
-            if not p.Character or not p.Character:FindFirstChild("HumanoidRootPart") then
-                line.Visible = false
-            end
-        end
-    else
-        for p, line in pairs(trackers) do
-            line:Remove()
-            trackers[p] = nil
-        end
-    end
-    if config.ItemESP_Enabled then
-        local spawns = Workspace:FindFirstChild("Item_Spawns")
-        local itemsFolder = spawns and spawns:FindFirstChild("Items")
-        if itemsFolder then
-            for _, model in ipairs(itemsFolder:GetChildren()) do
-                if model:IsA("Model") then
-                    local prox = model:FindFirstChildWhichIsA("ProximityPrompt", true)
-                    local itemName = prox and prox.ObjectText and prox.ObjectText ~= "" and prox.ObjectText or model.Name
-                    local box = itemESPObjects[model]
-                    if not box or not box.ad or not box.ad.Parent then
-                        if box then
-                            if box.ad then box.ad:Destroy() end
-                            if box.bb then box.bb:Destroy() end
-                        end
-                        local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
-                        if root then
-                            local ad = Instance.new("BoxHandleAdornment")
-                            ad.Size = root.Size + Vector3.new(0.5, 0.5, 0.5)
-                            ad.Adornee = root
-                            ad.AlwaysOnTop = true
-                            ad.ZIndex = 5
-                            ad.Transparency = 0.4
-                            ad.Color3 = Color3.fromRGB(255, 255, 0)
-                            ad.Parent = root
-                            local bb = Instance.new("BillboardGui")
-                            bb.Size = UDim2.new(0, 150, 0, 20)
-                            bb.StudsOffset = Vector3.new(0, 2, 0)
-                            bb.AlwaysOnTop = true
-                            bb.Parent = root
-                            local tl = Instance.new("TextLabel")
-                            tl.Size = UDim2.new(1, 0, 1, 0)
-                            tl.BackgroundTransparency = 1
-                            tl.Text = itemName
-                            tl.TextColor3 = Color3.fromRGB(255, 255, 0)
-                            tl.TextSize = 14
-                            tl.Font = Enum.Font.GothamBold
-                            tl.Parent = bb
-                            itemESPObjects[model] = { ad = ad, bb = bb, tl = tl }
-                        end
-                    else
-                        if box.tl then box.tl.Text = itemName end
-                    end
-                end
-            end
-        end
-        for model, data in pairs(itemESPObjects) do
-            if not model or not model.Parent then
-                if data.ad then data.ad:Destroy() end
-                if data.bb then data.bb:Destroy() end
-                itemESPObjects[model] = nil
-            end
-        end
-    else
-        for model, data in pairs(itemESPObjects) do
-            if data.ad then data.ad:Destroy() end
-            if data.bb then data.bb:Destroy() end
-            itemESPObjects[model] = nil
-        end
-    end
-    if config.SFE_Enabled and Pride.SFE then Pride.SFE.Apply() end
-end)
-
-RunService.RenderStepped:Connect(function()
-    if config.FOV_Enabled then
-        if camera.FieldOfView ~= config.FOV_Value then
-            camera.FieldOfView = config.FOV_Value
+            if hum.WalkSpeed ~= 0 then hum.WalkSpeed = 0 end
         end
     end
 end)
 
-task.spawn(function()
-    while task.wait(3) do
-        if config.SFE_Enabled and config.SFE_Spam and Pride.SFE then
-            Pride.SFE.SpamKeys()
-        end
-    end
-end)
-
+-- ===== Aim =====
+local aimActive = false
 UserInputService.InputBegan:Connect(function(input, gp)
-    if gp or input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.LeftShift then return end
-    if input.KeyCode == Enum.KeyCode.E then
-        if Pride.Barrage then
-            Pride.Barrage.SetHoldingE(true)
-            Pride.Barrage.TriggerRestart()
-        end
-    end
-    if input.KeyCode == Enum.KeyCode[config.FlyKey] then
-        config.Fly_Enabled = not config.Fly_Enabled
-        if config.Fly_Enabled then enableFly() else disableFly() end
-        saveConfig()
-        return
-    end
-    if input.KeyCode == Enum.KeyCode[config.HideGuiKey] then
-        Window:Toggle()
-        return
-    end
-    if input.KeyCode == Enum.KeyCode[config.Key] then doShuffle() end
-    if input.KeyCode == Enum.KeyCode[SP_T_KEY] then doSpin() end
-    if config.Aim_Enabled and config.Aim_Bind and input.KeyCode == Enum.KeyCode[config.Aim_Key] then
+    if gp then return end
+    if config.Aim_Bind and input.KeyCode == Enum.KeyCode[normalizeKey(config.Aim_Key) or "Q"] then
         aimActive = true
     end
 end)
-
 UserInputService.InputEnded:Connect(function(input, gp)
-    if input.KeyCode == Enum.KeyCode.E then
-        if Pride.Barrage then Pride.Barrage.SetHoldingE(false) end
-    end
-    if config.Aim_Enabled and config.Aim_Bind and input.KeyCode == Enum.KeyCode[config.Aim_Key] then
+    if config.Aim_Bind and input.KeyCode == Enum.KeyCode[normalizeKey(config.Aim_Key) or "Q"] then
         aimActive = false
-        if config.Aim_Mode == "Silent" and originalAimCFrame then
-            camera.CFrame = originalAimCFrame
-        end
     end
 end)
-
-local function getClosestTarget()
-    local char = player.Character
-    if not char then return nil end
-    local myHrp = char:FindFirstChild("HumanoidRootPart")
-    if not myHrp then return nil end
-    local closest = math.huge
-    local target = nil
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= player and p.Character then
-            local tHrp = p.Character:FindFirstChild("HumanoidRootPart")
-            if tHrp then
-                local hum = p.Character:FindFirstChildOfClass("Humanoid")
-                if hum and hum.Health > 0 then
-                    local part = p.Character:FindFirstChild(config.Aim_Part) or tHrp
-                    if part then
-                        local dist = (part.Position - myHrp.Position).Magnitude
-                        if dist < closest and dist < 500 then
-                            closest = dist
-                            target = part
-                        end
-                    end
-                end
-            end
-        end
-    end
-    return target
-end
 
 RunService.RenderStepped:Connect(function()
     if not config.Aim_Enabled then return end
     if config.Aim_Bind and not aimActive then return end
-    local target = getClosestTarget()
-    if not target then return end
-    local targetPos = target.Position
-    if config.Aim_Predict then
-        local velocity = target.AssemblyLinearVelocity
-        local ping = player:GetNetworkPing()
-        targetPos = targetPos + velocity * ping * 2
-    end
-    if config.Aim_Mode == "Default" then
-        local myHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-        if myHrp then
-            local myPos = camera.CFrame.Position
-            camera.CFrame = CFrame.lookAt(myPos, targetPos)
+    local myChar = player.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return end
+    local best, bestDist = nil, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= player and p.Character then
+            local hrp = p.Character:FindFirstChild(config.Aim_Part or "HumanoidRootPart")
+            if hrp then
+                local d = (hrp.Position - myRoot.Position).Magnitude
+                if d < bestDist then best, bestDist = hrp, d end
+            end
         end
-    elseif config.Aim_Mode == "Silent" then
-        originalAimCFrame = camera.CFrame
-        camera.CFrame = CFrame.lookAt(camera.CFrame.Position, targetPos)
+    end
+    if best then
+        camera.CFrame = CFrame.new(camera.CFrame.Position, best.Position)
     end
 end)
 
-_G.PrideCreateCooldown = function(abilityName, cooldownDuration, duration, isFake)
-    local playerGui = player:WaitForChild("PlayerGui")
-    local hud = playerGui:WaitForChild("HUD", 5)
-    if not hud then return end
-    local cooldowns = hud:WaitForChild("Cooldowns", 5)
-    if not cooldowns then return end
-    local cooldownsFrame = cooldowns:WaitForChild("Frame", 5)
-    if not cooldownsFrame then return end
-    local existing = cooldownsFrame:FindFirstChild(abilityName)
-    if existing then existing:Destroy() end
-    local moveStack = Instance.new("ImageButton")
-    moveStack.Name = abilityName
-    moveStack.Size = UDim2.new(0.193, 0, 0.076, 0)
-    moveStack.Position = UDim2.new(0.806, 0, 0.796, 0)
-    moveStack.BackgroundTransparency = 1
-    moveStack.Image = "rbxassetid://10041182185"
-    moveStack.ImageColor3 = Color3.new(1, 1, 1)
-    moveStack.ScaleType = Enum.ScaleType.Stretch
-    moveStack.SliceCenter = Rect.new(190, 78, 504, 78)
-    moveStack.Parent = cooldownsFrame
-    local skillName = Instance.new("TextLabel")
-    skillName.Name = "SkillName"
-    skillName.Size = UDim2.new(0.973, 0, 0.41, 0)
-    skillName.Position = UDim2.new(0.174, 0, 0.1, 0)
-    skillName.AnchorPoint = Vector2.new(0.5, 0)
-    skillName.BackgroundTransparency = 1
-    skillName.Text = abilityName
-    skillName.TextColor3 = Color3.new(1, 1, 1)
-    skillName.Font = Enum.Font.TitilliumWeb
-    skillName.TextSize = 27
-    skillName.TextXAlignment = Enum.TextXAlignment.Right
-    skillName.Parent = moveStack
-    local cooldownText = Instance.new("TextLabel")
-    cooldownText.Name = "CooldownText"
-    cooldownText.Size = UDim2.new(0.195, 0, 0.41, 0)
-    cooldownText.Position = UDim2.new(0.785, 0, 0.1, 0)
-    cooldownText.AnchorPoint = Vector2.new(0.5, 0)
-    cooldownText.BackgroundTransparency = 1
-    cooldownText.Text = ""
-    cooldownText.TextColor3 = Color3.new(1, 0.384, 0.341)
-    cooldownText.Font = Enum.Font.TitilliumWeb
-    cooldownText.TextSize = 35
-    cooldownText.TextXAlignment = Enum.TextXAlignment.Left
-    cooldownText.Parent = moveStack
-    local indicatorShadow = Instance.new("ImageLabel")
-    indicatorShadow.Size = UDim2.new(0.675, 0, 0.148, 0)
-    indicatorShadow.Position = UDim2.new(0.487, 0, 0.748, 0)
-    indicatorShadow.AnchorPoint = Vector2.new(0.5, 1)
-    indicatorShadow.BackgroundTransparency = 1
-    indicatorShadow.Image = "rbxassetid://10041197582"
-    indicatorShadow.ImageColor3 = Color3.new(0, 0, 0)
-    indicatorShadow.ScaleType = Enum.ScaleType.Stretch
-    indicatorShadow.Parent = moveStack
-    local indicatorFrame = Instance.new("ImageLabel")
-    indicatorFrame.Size = UDim2.new(0.675, 0, 0.148, 0)
-    indicatorFrame.Position = UDim2.new(0.487, 0, 0.748, 0)
-    indicatorFrame.AnchorPoint = Vector2.new(0.5, 1)
-    indicatorFrame.BackgroundTransparency = 1
-    indicatorFrame.ImageColor3 = Color3.new(0, 0, 0)
-    indicatorFrame.ImageTransparency = 1
-    indicatorFrame.Parent = moveStack
-    local indicator = Instance.new("ImageLabel")
-    indicator.Size = UDim2.new(1, 0, 1, 0)
-    indicator.BackgroundTransparency = 1
-    indicator.Image = "rbxassetid://10041197582"
-    indicator.ImageColor3 = Color3.new(1, 1, 1)
-    indicator.ScaleType = Enum.ScaleType.Slice
-    indicator.SliceCenter = Rect.new(3, 6, 497, 6)
-    indicator.Parent = indicatorFrame
-    local startTime = tick()
-    local conn
-    conn = RunService.RenderStepped:Connect(function()
-        local elapsed = tick() - startTime
-        local alpha = 1 - math.clamp(elapsed / cooldownDuration, 0, 1)
-        indicator.Size = UDim2.new(alpha, 0, 1, 0)
-        local remTime = math.clamp(cooldownDuration - elapsed, 0, cooldownDuration)
-        if remTime > 0 then
-            cooldownText.Text = tostring(math.ceil(remTime))
-        else
-            cooldownText.Text = ""
+local function bindKeyHandler()
+    UserInputService.InputBegan:Connect(function(input, gp)
+        if gp then return end
+
+        local shuffleWanted = normalizeKey(config.Key) or "C"
+        if input.KeyCode == Enum.KeyCode[shuffleWanted] then
+            doShuffle()
+            return
         end
-        if alpha <= 0 then
-            conn:Disconnect()
-            moveStack:Destroy()
+
+        local flyWanted = normalizeKey(config.FlyKey) or "Z"
+        if input.KeyCode == Enum.KeyCode[flyWanted] then
+            if FlyState.Enabled then
+                disableFly()
+                config.Fly_Enabled = false
+            else
+                enableFly()
+                config.Fly_Enabled = true
+            end
+            saveConfig()
+            return
+        end
+
+        local spinWanted = normalizeKey(SP_T_KEY) or "T"
+        if input.KeyCode == Enum.KeyCode[spinWanted] then
+            doSpin()
+            return
         end
     end)
-    table.insert(connections, conn)
-    if isFake then
-        task.delay(duration, function()
-            if moveStack and moveStack.Parent then moveStack:Destroy() end
-        end)
-    end
 end
+
+task.spawn(function()
+    task.wait(1)
+    bindKeyHandler()
+end)
 
 _G.PrideHubUnload = function()
-    for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
-    if Window then Window:Destroy() end
-    if WatermarkGui then WatermarkGui:Destroy() end
-    if BlockTimerGui then BlockTimerGui:Destroy() end
-    if hideNickConn then pcall(function() hideNickConn:Disconnect() end) end
-    for p, line in pairs(trackers) do line:Remove() end
-    for model, data in pairs(itemESPObjects) do
-        if data.ad then data.ad:Destroy() end
-        if data.bb then data.bb:Destroy() end
-    end
-    for _, data in ipairs(oldBoxingTracks) do pcall(function() data.track:Stop() end) end
-    oldBoxingTracks = {}
-    if Pride.AutoFarm then Pride.AutoFarm.Cleanup() end
-    if Pride.AutoSell then Pride.AutoSell.Cleanup() end
-    if Pride.AutoBuy then Pride.AutoBuy.Cleanup() end
-    if Pride.ThreeDOff then Pride.ThreeDOff.Cleanup() end
-    if Pride.SFE then Pride.SFE.Clear() end
-    if Pride.Barrage then Pride.Barrage.Reset() end
-    if Pride.ESP then
-        if Pride.ESP.Cleanup then Pride.ESP.Cleanup() elseif Pride.ESP.ClearAll then Pride.ESP.ClearAll() end
-    end
-    if Pride.SkinChanger then Pride.SkinChanger.Cleanup() end
-    if Pride.Finishers then Pride.Finishers.Cleanup() end
-    if Pride.Emotes then Pride.Emotes.Cleanup() end
-    if Pride.StandPilot then Pride.StandPilot.Cleanup() end
-    if noclipConnection then pcall(function() noclipConnection:Disconnect() end) end
-    if infJumpConn then pcall(function() infJumpConn:Disconnect() end) end
-    if aspectConn then pcall(function() aspectConn:Disconnect() end) end
-    pcall(clearChowderDecals)
+    if Pride.SkinChanger then pcall(Pride.SkinChanger.Cleanup) end
+    if Pride.Finishers then pcall(Pride.Finishers.Cleanup) end
+    if Pride.Emotes then pcall(Pride.Emotes.Cleanup) end
+    if Pride.AutoFarm then pcall(Pride.AutoFarm.Cleanup) end
+    if Pride.AutoSell then pcall(Pride.AutoSell.Cleanup) end
+    if Pride.AutoBuy then pcall(Pride.AutoBuy.Cleanup) end
+    if Pride.ThreeDOff then pcall(Pride.ThreeDOff.Cleanup) end
+    if Pride.StandPilot then pcall(Pride.StandPilot.Cleanup) end
+    if Pride.TeleportSpots then pcall(Pride.TeleportSpots.Cleanup) end
+    if Pride.PlayersTab then pcall(Pride.PlayersTab.Cleanup) end
+    if Pride.AntiTimeStop then pcall(Pride.AntiTimeStop.Stop) end
+    if FlyState.Enabled then disableFly() end
+    if Pride.StealSkin then pcall(Pride.StealSkin.Cleanup) end
+    setNoclip(false)
+    if selfChamsConn then selfChamsConn:Disconnect() selfChamsConn = nil end
+    if standPilotFogConn then standPilotFogConn:Disconnect() standPilotFogConn = nil end
+    if trailConn then trailConn:Disconnect() trailConn = nil end
+    if funnyRunConn then funnyRunConn:Disconnect() funnyRunConn = nil end
+    if skyboxPreset then pcall(function() skyboxPreset:Destroy() end) end
+    for _, conn in ipairs(connections) do pcall(function() conn:Disconnect() end) end
+    connections = {}
 end
 
-local function applyFPSCap(cap)
-    if setfpscap then pcall(setfpscap, cap) end
-end
-applyFPSCap(AutofarmConfig.FPSCap)
-
-_G.VoidYBAFarm = {
-    gui = nil,
-    cleanup = function()
-        if Pride.AutoFarm then Pride.AutoFarm.Cleanup() end
-        if Pride.AutoSell then Pride.AutoSell.Cleanup() end
-        if Pride.AutoBuy then Pride.AutoBuy.Cleanup() end
-        if Pride.ThreeDOff then Pride.ThreeDOff.Cleanup() end
-        if Pride.SFE then Pride.SFE.Clear() end
-        if Pride.SkinChanger then Pride.SkinChanger.Cleanup() end
-        if Pride.Finishers then Pride.Finishers.Cleanup() end
-        if Pride.Emotes then Pride.Emotes.Cleanup() end
-        if Pride.StandPilot then Pride.StandPilot.Cleanup() end
-        if Pride.ESP then
-            if Pride.ESP.Cleanup then Pride.ESP.Cleanup() elseif Pride.ESP.ClearAll then Pride.ESP.ClearAll() end
-        end
-        pcall(clearChowderDecals)
-    end,
-}
+return Pride
