@@ -348,8 +348,10 @@ local function createShuffleCD()
     local indicatorFrame = card:FindFirstChild("IndicatorFrame")
     local indicator = indicatorFrame and indicatorFrame:FindFirstChild("Indicator")
 
+    local cd = math.max(0.1, tonumber(config.Cooldown) or 1.5)
+
     if skillName then skillName.Text = "MOVE STACKING SHUFFLE" end
-    if cooldownText then cooldownText.Text = tostring(math.ceil(config.Cooldown)) end
+    if cooldownText then cooldownText.Text = tostring(math.ceil(cd)) end
 
     card.Size = template.Size
     card.AnchorPoint = template.AnchorPoint
@@ -357,7 +359,7 @@ local function createShuffleCD()
 
     if indicator then
         indicator.Size = UDim2.new(1, 0, 1, 0)
-        ShuffleCDTween = TweenService:Create(indicator, TweenInfo.new(config.Cooldown, Enum.EasingStyle.Linear), { Size = UDim2.new(0, 0, 1, 0) })
+        ShuffleCDTween = TweenService:Create(indicator, TweenInfo.new(cd, Enum.EasingStyle.Linear), { Size = UDim2.new(0, 0, 1, 0) })
         ShuffleCDTween:Play()
     end
 
@@ -366,10 +368,10 @@ local function createShuffleCD()
 
     task.spawn(function()
         local startTime = os.clock()
-        local lastSecond = math.ceil(config.Cooldown)
-        while os.clock() - startTime < config.Cooldown do
+        local lastSecond = math.ceil(cd)
+        while os.clock() - startTime < cd do
             if token ~= ShuffleCDToken then return end
-            local remaining = math.max(0, math.ceil(config.Cooldown - (os.clock() - startTime)))
+            local remaining = math.max(0, math.ceil(cd - (os.clock() - startTime)))
             if remaining ~= lastSecond then
                 lastSecond = remaining
                 if cooldownText then cooldownText.Text = tostring(remaining) end
