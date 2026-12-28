@@ -260,6 +260,131 @@ local function doShuffle()
     )
 end
 
+-- ===== Shuffle CD Card =====
+local ShuffleCDGui = nil
+local ShuffleCDCard = nil
+local ShuffleCDTween = nil
+local ShuffleCDPosConn = nil
+local ShuffleCDToken = 0
+local ShuffleCDActive = false
+
+local function getHUD()
+    local pg = player:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    return pg:FindFirstChild("HUD")
+end
+
+local function getHighestCooldownY()
+    local hud = getHUD()
+    if not hud then return math.huge end
+    local cooldowns = hud:FindFirstChild("Cooldowns")
+    if not cooldowns then return math.huge end
+    local frame = cooldowns:FindFirstChild("Frame")
+    if not frame then return math.huge end
+    local highestY = math.huge
+    for _, object in ipairs(frame:GetDescendants()) do
+        if object:IsA("TextLabel") and object.Name == "SkillName" and object.Visible and object.Text ~= "TEST" then
+            local root = object
+            while root.Parent and root.Parent ~= frame do
+                root = root.Parent
+            end
+            if root.Parent == frame and root:IsA("GuiObject") and root.Visible then
+                local y = root.AbsolutePosition.Y
+                if y < highestY then highestY = y end
+            end
+        end
+    end
+    return highestY
+end
+
+local function updateShuffleCDPosition()
+    if not ShuffleCDCard then return end
+    local hud = getHUD()
+    if not hud then return end
+    local cooldowns = hud:FindFirstChild("Cooldowns")
+    if not cooldowns then return end
+    local template = cooldowns:FindFirstChild("Template")
+    if not template then return end
+    local highestY = getHighestCooldownY()
+    if highestY == math.huge then
+        ShuffleCDCard.Position = template.Position
+        return
+    end
+    local targetY = highestY - 26.32
+    ShuffleCDCard.Position = UDim2.fromOffset(template.AbsolutePosition.X, targetY)
+end
+
+local function createShuffleCD()
+    ShuffleCDToken = ShuffleCDToken + 1
+    local token = ShuffleCDToken
+
+    if ShuffleCDTween then ShuffleCDTween:Cancel() ShuffleCDTween = nil end
+    if ShuffleCDCard then ShuffleCDCard:Destroy() ShuffleCDCard = nil end
+
+    local hud = getHUD()
+    if not hud then return end
+    local cooldowns = hud:FindFirstChild("Cooldowns")
+    if not cooldowns then return end
+    local template = cooldowns:FindFirstChild("Template")
+    if not template then return end
+
+    if not ShuffleCDGui then
+        ShuffleCDGui = Instance.new("ScreenGui")
+        ShuffleCDGui.Name = "ShuffleCDGui"
+        ShuffleCDGui.IgnoreGuiInset = true
+        ShuffleCDGui.ResetOnSpawn = false
+        ShuffleCDGui.DisplayOrder = hud.DisplayOrder + 1
+        ShuffleCDGui.Parent = player:WaitForChild("PlayerGui")
+    end
+
+    local card = template:Clone()
+    card.Name = "Shuffle_CD"
+    card.Visible = true
+    card.Parent = ShuffleCDGui
+    ShuffleCDCard = card
+
+    local skillName = card:FindFirstChild("SkillName")
+    local cooldownText = card:FindFirstChild("CooldownText")
+    local indicatorFrame = card:FindFirstChild("IndicatorFrame")
+    local indicator = indicatorFrame and indicatorFrame:FindFirstChild("Indicator")
+
+    if skillName then skillName.Text = "MOVE STACKING SHUFFLE" end
+    if cooldownText then cooldownText.Text = tostring(math.ceil(config.Cooldown)) end
+
+    card.Size = template.Size
+    card.AnchorPoint = template.AnchorPoint
+    updateShuffleCDPosition()
+
+    if indicator then
+        indicator.Size = UDim2.new(1, 0, 1, 0)
+        ShuffleCDTween = TweenService:Create(indicator, TweenInfo.new(config.Cooldown, Enum.EasingStyle.Linear), { Size = UDim2.new(0, 0, 1, 0) })
+        ShuffleCDTween:Play()
+    end
+
+    if ShuffleCDPosConn then ShuffleCDPosConn:Disconnect() end
+    ShuffleCDPosConn = RunService.RenderStepped:Connect(updateShuffleCDPosition)
+
+    task.spawn(function()
+        local startTime = os.clock()
+        local lastSecond = math.ceil(config.Cooldown)
+        while os.clock() - startTime < config.Cooldown do
+            if token ~= ShuffleCDToken then return end
+            local remaining = math.max(0, math.ceil(config.Cooldown - (os.clock() - startTime)))
+            if remaining ~= lastSecond then
+                lastSecond = remaining
+                if cooldownText then cooldownText.Text = tostring(remaining) end
+            end
+            task.wait(0.05)
+        end
+        if token == ShuffleCDToken then
+            if ShuffleCDTween then ShuffleCDTween:Cancel() ShuffleCDTween = nil end
+            if ShuffleCDPosConn then ShuffleCDPosConn:Disconnect() ShuffleCDPosConn = nil end
+            if ShuffleCDCard then ShuffleCDCard:Destroy() ShuffleCDCard = nil end
+            ShuffleCDActive = false
+        end
+    end)
+end
+
 local function doSpin()
     if not config.SP_T_Enabled then return end
     if spTSpinning then return end
