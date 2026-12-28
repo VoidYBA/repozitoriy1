@@ -283,7 +283,7 @@ local function getHighestCooldownY()
     if not frame then return math.huge end
     local highestY = math.huge
     for _, object in ipairs(frame:GetDescendants()) do
-        if object:IsA("TextLabel") and object.Name == "SkillName" and object.Visible and object.Text ~= "TEST" then
+        if object:IsA("TextLabel") and object.Name == "SkillName" and object.Visible and object.Text ~= "CRACKED SHUFFLE" then
             local root = object
             while root.Parent and root.Parent ~= frame do
                 root = root.Parent
