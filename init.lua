@@ -114,7 +114,7 @@ local config = {
     BeachBoy_BurstCalls = 1000,
     BeachBoy_BurstCooldown = 0.15,
     BeachBoy_AutoTarget = true,
-    IgnoreFriends = true,
+    BeachBoy_IgnoreFriends = true,
 }
 
 local configPath = "PrideHub_V13_Config.json"
@@ -936,6 +936,9 @@ Pride.PlayersTab = loadModule("players")
 Pride.AntiTimeStop = loadModule("antitimestop")
 Pride.Watermark = loadModule("watermark")
 Pride.BeachBoy = loadModule("beachboy")
+if Pride.BeachBoy and config.BeachBoy_IgnoreFriends then
+    pcall(function() Pride.BeachBoy.SetIgnoreFriends(config.BeachBoy_IgnoreFriends) end)
+end
 
 if Pride.ESP then
     if Pride.ESP.Start then pcall(Pride.ESP.Start) end
@@ -1251,46 +1254,6 @@ end })
 PlayerSection8:Toggle({ Title = "Predict", Value = config.Aim_Predict, Callback = function(v) config.Aim_Predict = v saveConfig() end })
 PlayerSection8:Dropdown({ Title = "Aim Mode", Values = {"Default", "Silent"}, Default = config.Aim_Mode, Callback = function(v) config.Aim_Mode = v saveConfig() end })
 PlayerSection8:Dropdown({ Title = "Aim Part", Values = {"HumanoidRootPart", "Head"}, Default = config.Aim_Part, Callback = function(v) config.Aim_Part = v saveConfig() end })
-
-local PlayerSection7 = PlayerTab:Section({ Title = "Sticky Fingers Exploit" })
-PlayerSection7:Toggle({ Title = "Enable SFE", Value = config.SFE_Enabled, Callback = function(v)
-    config.SFE_Enabled = v
-    if not v and Pride.SFE then Pride.SFE.Clear() end
-    if v and Pride.SFE then Pride.SFE.Start() end
-    saveConfig()
-end })
-PlayerSection7:Toggle({ Title = "Auto Spam T, Z, X", Value = config.SFE_Spam, Callback = function(v) config.SFE_Spam = v saveConfig() end })
-
-local sfeSelected = {}
-local sfePlayerList = PlayerSection7:Dropdown({
-    Title = "Select Players",
-    Values = {},
-    Multi = true,
-    Callback = function(selected)
-        if type(selected) == "table" then
-            sfeSelected = selected
-        elseif type(selected) == "string" then
-            sfeSelected = { selected }
-        end
-        if Pride.SFE then
-            Pride.SFE.SetTargets(sfeSelected)
-        end
-    end,
-})
-
-local function refreshSfeDropdown()
-    local names = {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= player then table.insert(names, p.Name) end
-    end
-    pcall(function() sfePlayerList:Refresh(names, true) end)
-end
-refreshSfeDropdown()
-Players.PlayerAdded:Connect(refreshSfeDropdown)
-Players.PlayerRemoving:Connect(function(p)
-    if Pride.SFE then Pride.SFE.Targets[p] = nil end
-    refreshSfeDropdown()
-end)
 
 local UnlockerSection = PlayerTab:Section({ Title = "Unlocker 🔓" })
 
