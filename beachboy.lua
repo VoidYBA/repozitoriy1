@@ -24,6 +24,7 @@ local CONFIG = {
     TargetPartPriority = {"UpperTorso", "Torso", "HumanoidRootPart", "Head"},
     InvisibleAnimationId = "rbxassetid://7189062263",
     InvisibleStartTime = 5,
+    IgnoreFriends = true,
 }
 
 if Pride.Config then
@@ -101,21 +102,28 @@ local function findBestTarget()
     if not myRoot then return nil, nil end
     local myPos = myRoot.Position
     local bestModel, bestPart, bestDist = nil, nil, math.huge
+    local friendsList = (Pride and Pride.FriendsList) or {}
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer then
-            local char = plr.Character
-            if char and isAliveTarget(char) then
-                local part = getTargetPart(char)
-                if part then
-                    local tp = part.Position
-                    local dx = tp.X - myPos.X
-                    local dy = tp.Y - myPos.Y
-                    local dz = tp.Z - myPos.Z
-                    local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-                    if dist <= CONFIG.MaxDistance and dist < bestDist then
-                        bestDist = dist
-                        bestModel = char
-                        bestPart = part
+            local skip = false
+            if CONFIG.IgnoreFriends and friendsList[plr.UserId] then
+                skip = true
+            end
+            if not skip then
+                local char = plr.Character
+                if char and isAliveTarget(char) then
+                    local part = getTargetPart(char)
+                    if part then
+                        local tp = part.Position
+                        local dx = tp.X - myPos.X
+                        local dy = tp.Y - myPos.Y
+                        local dz = tp.Z - myPos.Z
+                        local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                        if dist <= CONFIG.MaxDistance and dist < bestDist then
+                            bestDist = dist
+                            bestModel = char
+                            bestPart = part
+                        end
                     end
                 end
             end
@@ -563,6 +571,8 @@ function Pride.BeachBoy.SetAutoTarget(b)
     if Pride.SaveConfig then pcall(Pride.SaveConfig) end
 end
 
+
+
 function Pride.BeachBoy.GetConfig()
     return {
         TriggerKey = CONFIG.TriggerKeyName,
@@ -636,6 +646,14 @@ function Pride.BeachBoy.Build(parentTab)
         Callback = function(v)
             Pride.BeachBoy.SetAutoTarget(v)
         end,
+    })
+
+    section:Toggle({
+    Title = "Ignore Friends",
+    Value = CONFIG.IgnoreFriends,
+    Callback = function(v)
+        Pride.BeachBoy.SetIgnoreFriends(v)
+    end,
     })
 
     local invisBtn
