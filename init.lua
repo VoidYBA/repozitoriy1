@@ -36,7 +36,7 @@ local Drawing = Drawing or {}
 local player = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
 
-local BASE_URL = "https://raw.githubusercontent.com/VoidYBA/ripizitiy/main/"
+local BASE_URL = "https://raw.githubusercontent.com/VoidYBA/repozitoriy2/main/"
 
 if game.PlaceId ~= 2809202155 then
     warn("[Pride Hub] Warning! You are injecting into a non-YBA game.")
@@ -109,6 +109,11 @@ local config = {
     Skybox_Preset = "None",
     FunnyRun_Enabled = false,
     AntiTimeStop_Enabled = false,
+    BeachBoy_TriggerKey = "G",
+    BeachBoy_AbilityKey = "E",
+    BeachBoy_BurstCalls = 1000,
+    BeachBoy_BurstCooldown = 0.15,
+    BeachBoy_AutoTarget = true,
 }
 
 local configPath = "PrideHub_V13_Config.json"
@@ -175,7 +180,7 @@ if ignoreFriends and not friendsLoaded then loadFriendsList() end
 
 local OldSP_StandAnimId = "rbxassetid://16093054803"
 local OldSP_UserAnimId = "rbxassetid://16086513191"
-local InvisAnimId = "rbxassetid://72675993856360"
+local InvisAnimId = "rbxassetid://7189062263"
 local SP_T_KEY = "T"
 local DEFAULT_WALKSPEED = 16
 local DEFAULT_JUMPPOWER = 50
@@ -237,29 +242,6 @@ local function hasBoxingGloves()
     return false
 end
 
-local function doShuffle()
-    if tick() - lastDashTime < config.Cooldown then return end
-    local character = player.Character
-    if not character then return end
-    local hrp = character:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    lastDashTime = tick()
-    shuffleBlockUntil = tick() + 0.15
-    if _G.PrideCreateCooldown then
-        _G.PrideCreateCooldown("MOVE STACKING SHUFFLE", config.Cooldown, config.Cooldown, false)
-        task.delay(0.2, function() _G.PrideCreateCooldown("Shuffle Repair", 0.1, 0.1, true) end)
-    end
-    firesignal(ReplicatedStorage.ClientFX.OnClientEvent,
-        "Boxing Shuffle",
-        {
-            Windup_Speed = 1,
-            ExtraDashPower = 1.5,
-            Windup_Duration = 0.3,
-            Origin = hrp
-        }
-    )
-end
-
 -- ===== Shuffle CD Card =====
 local ShuffleCDGui = nil
 local ShuffleCDCard = nil
@@ -315,6 +297,7 @@ local function updateShuffleCDPosition()
 end
 
 local function createShuffleCD()
+    ShuffleCDActive = true
     ShuffleCDToken = ShuffleCDToken + 1
     local token = ShuffleCDToken
 
@@ -386,6 +369,33 @@ local function createShuffleCD()
         end
     end)
 end
+
+local function doShuffle()
+    if tick() - lastDashTime < config.Cooldown then return end
+    if config.RequireGloves and not hasBoxingGloves() then return end
+    local character = player.Character
+    if not character then return end
+    local hrp = character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    lastDashTime = tick()
+    shuffleBlockUntil = tick() + 0.15
+    if _G.PrideCreateCooldown then
+        _G.PrideCreateCooldown("Cracked Shuffle", config.Cooldown, config.Cooldown, false)
+    end
+    pcall(function()
+        firesignal(ReplicatedStorage.ClientFX.OnClientEvent,
+            "Boxing Shuffle",
+            {
+                Windup_Speed = 1,
+                ExtraDashPower = 1.5,
+                Windup_Duration = 0.3,
+                Origin = hrp
+            }
+        )
+    end)
+    createShuffleCD()
+end
+
 
 local function doSpin()
     if not config.SP_T_Enabled then return end
@@ -923,6 +933,8 @@ Pride.StandPilot = loadModule("pilot")
 Pride.TeleportSpots = loadModule("teleportspots")
 Pride.PlayersTab = loadModule("players")
 Pride.AntiTimeStop = loadModule("antitimestop")
+Pride.Watermark = loadModule("watermark")
+Pride.BeachBoy = loadModule("beachboy")
 
 if Pride.ESP then
     if Pride.ESP.Start then pcall(Pride.ESP.Start) end
@@ -943,6 +955,7 @@ local VisualsTab = Window:Tab({ Title = "Visuals 👁", Icon = "eye" })
 local AutofarmTab = Window:Tab({ Title = "Autofarm 🌾", Icon = "leaf" })
 local SkinChangerTab = Window:Tab({ Title = "Skin Changer 🎨", Icon = "palette" })
 local TeleportTab = Window:Tab({ Title = "Teleport 🌀", Icon = "map-pin" })
+local ExploitsTab = Window:Tab({ Title = "Exploits 💥", Icon = "bolt" })
 
 -- ===== Self Chams =====
 local function applySelfChams()
@@ -1158,7 +1171,7 @@ local function startInvis()
         invisTrack.Priority = Enum.AnimationPriority.Action
         invisTrack.Looped = true
         invisTrack:Play()
-        invisTrack.TimePosition = 0.3
+        invisTrack.TimePosition = 5
     end)
     hum.WalkSpeed = 0
     for _, part in ipairs(char:GetDescendants()) do
@@ -1198,6 +1211,8 @@ PlayerSection4:Toggle({
 
 local PlayerSectionNoclip = PlayerTab:Section({ Title = "Noclip" })
 PlayerSectionNoclip:Toggle({ Title = "Enable Noclip", Value = false, Callback = function(v) setNoclip(v) end })
+
+if Pride.Watermark then Pride.Watermark.Build(VisualsTab) end
 
 local PlayerSection5 = PlayerTab:Section({ Title = "Auto Barrage" })
 PlayerSection5:Toggle({ Title = "Enable Auto Barrage", Value = config.AutoBarrage_Enabled, Callback = function(v) config.AutoBarrage_Enabled = v saveConfig() end })
@@ -1335,6 +1350,48 @@ if Pride.TeleportSpots then
         })
     end
 end
+
+if Pride.BeachBoy then
+    pcall(function() Pride.BeachBoy.Build(ExploitsTab) end)
+end
+
+local SFEExploitSection = ExploitsTab:Section({ Title = "Sticky Fingers Exploit" })
+SFEExploitSection:Toggle({ Title = "Enable SFE", Value = config.SFE_Enabled, Callback = function(v)
+    config.SFE_Enabled = v
+    if not v and Pride.SFE then Pride.SFE.Clear() end
+    if v and Pride.SFE then Pride.SFE.Start() end
+    saveConfig()
+end })
+SFEExploitSection:Toggle({ Title = "Auto Spam T, Z, X", Value = config.SFE_Spam, Callback = function(v) config.SFE_Spam = v saveConfig() end })
+
+local sfeSelected = {}
+local sfePlayerList = SFEExploitSection:Dropdown({
+    Title = "Select Players",
+    Values = {},
+    Multi = true,
+    Callback = function(selected)
+        if type(selected) == "table" then
+            sfeSelected = selected
+        elseif type(selected) == "string" then
+            sfeSelected = { selected }
+        end
+        if Pride.SFE then Pride.SFE.SetTargets(sfeSelected) end
+    end,
+})
+
+local function refreshSfeDropdown()
+    local names = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= player then table.insert(names, p.Name) end
+    end
+    pcall(function() sfePlayerList:Refresh(names, true) end)
+end
+refreshSfeDropdown()
+Players.PlayerAdded:Connect(refreshSfeDropdown)
+Players.PlayerRemoving:Connect(function(p)
+    if Pride.SFE then Pride.SFE.Targets[p] = nil end
+    refreshSfeDropdown()
+end)
 
 if Pride.PlayersTab then
     pcall(function() Pride.PlayersTab.Build(PlayersTab) end)
@@ -1679,6 +1736,296 @@ FunnyRunSection:Toggle({
     end,
 })
 
+local AutoSprintSection = ModifiersTab:Section({ Title = "Auto Sprint" })
+local autoSprintThread = nil
+local autoSprintEnabled = false
+
+local function getCharacterRF()
+    local char = player.Character
+    if not char then return nil end
+    return char:FindFirstChild("RemoteFunction")
+end
+
+local function isSprinting()
+    local rf = getCharacterRF()
+    if not rf then return false end
+    local ok, res = pcall(function()
+        return rf:InvokeServer("ReturnSprint")
+    end)
+    if ok and type(res) == "table" then
+        return res.IsSprinting == true
+    end
+    return false
+end
+
+local function toggleSprinting()
+    local rf = getCharacterRF()
+    if not rf then return end
+    pcall(function()
+        rf:InvokeServer("ToggleSprinting")
+    end)
+end
+
+local function startAutoSprint()
+    if autoSprintEnabled then return end
+    autoSprintEnabled = true
+    autoSprintThread = task.spawn(function()
+        while autoSprintEnabled do
+            task.wait(0.1)
+            if not autoSprintEnabled then break end
+            local char = player.Character
+            if not char then
+                task.wait(0.5)
+            else
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    local moving = hum.MoveDirection.Magnitude > 0.05
+                    if moving then
+                        if not isSprinting() then
+                            toggleSprinting()
+                        end
+                    else
+                        if isSprinting() then
+                            toggleSprinting()
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function stopAutoSprint()
+    autoSprintEnabled = false
+    if autoSprintThread then
+        pcall(function() task.cancel(autoSprintThread) end)
+        autoSprintThread = nil
+    end
+    if isSprinting() then
+        toggleSprinting()
+    end
+end
+
+AutoSprintSection:Toggle({
+    Title = "Enable Auto Sprint",
+    Value = false,
+    Callback = function(v)
+        if v then
+            startAutoSprint()
+        else
+            stopAutoSprint()
+        end
+    end,
+})
+
+local SpeedSection = ModifiersTab:Section({ Title = "Speed Modifiers" })
+
+local function getRemoteEvent()
+    local char = player.Character
+    if not char then return nil end
+    return char:FindFirstChild("RemoteEvent")
+end
+
+local sprintCache = { value = false, time = 0 }
+
+local function isSprintingCached()
+    local now = tick()
+    if now - sprintCache.time < 0.5 then
+        return sprintCache.value
+    end
+    local rf = getCharacterRF()
+    if not rf then
+        sprintCache.value = false
+        sprintCache.time = now
+        return false
+    end
+    local ok, res = pcall(function()
+        return rf:InvokeServer("ReturnSprint")
+    end)
+    if ok and type(res) == "table" then
+        sprintCache.value = res.IsSprinting == true
+    else
+        sprintCache.value = false
+    end
+    sprintCache.time = now
+    return sprintCache.value
+end
+
+local function isStunned()
+    local char = player.Character
+    if not char then return false end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return false end
+    local ok, tracks = pcall(function() return hum:GetPlayingAnimationTracks() end)
+    if not ok or not tracks then return false end
+    local stunIds = { ["12583470482"] = true, ["11887114574"] = true }
+    for _, track in ipairs(tracks) do
+        local id = ""
+        pcall(function()
+            if track.Animation then id = tostring(track.Animation.AnimationId) end
+        end)
+        for stunId, _ in pairs(stunIds) do
+            if id:find(stunId) then return true end
+        end
+    end
+    return false
+end
+
+local function applyWalkSpeed(speed)
+    local char = player.Character
+    if not char then return end
+    local remoteEvent = char:FindFirstChild("RemoteEvent")
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not remoteEvent or not humanoid then return end
+    pcall(function()
+        firesignal(remoteEvent.OnClientEvent, "UpdateHumanoid", {
+            CameraSubject = humanoid,
+            WalkSpeed = speed,
+            JumpPower = 50,
+            AutoRotate = true
+        })
+    end)
+end
+
+local sprintAnimId = "rbxassetid://4109943333"
+local sprintAnimTrack = nil
+local sprintAnimPlaying = false
+
+local function stopSprintAnim()
+    if sprintAnimTrack then
+        pcall(function() sprintAnimTrack:Stop(0) end)
+        sprintAnimTrack = nil
+    end
+    sprintAnimPlaying = false
+end
+
+local function playSprintAnim()
+    if sprintAnimPlaying then return end
+    local char = player.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    local animator = hum:FindFirstChildOfClass("Animator")
+    if not animator then return end
+    local anim = Instance.new("Animation")
+    anim.AnimationId = sprintAnimId
+    local track = animator:LoadAnimation(anim)
+    track.Priority = Enum.AnimationPriority.Action
+    track.Looped = true
+    track:Play()
+    sprintAnimTrack = track
+    sprintAnimPlaying = true
+end
+
+local noStunEnabled = false
+local maxSpeedEnabled = false
+local legitSpeedEnabled = false
+local speedConn = nil
+
+local function startSpeedLoop()
+    if speedConn then return end
+    speedConn = RunService.Heartbeat:Connect(function()
+        if not (noStunEnabled or maxSpeedEnabled or legitSpeedEnabled) then
+            if sprintAnimPlaying then stopSprintAnim() end
+            return
+        end
+        local char = player.Character
+        if not char then
+            if sprintAnimPlaying then stopSprintAnim() end
+            return
+        end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum then
+            if sprintAnimPlaying then stopSprintAnim() end
+            return
+        end
+        local sprinting = isSprintingCached()
+        local stunned = isStunned()
+        local speed = 16
+
+        if noStunEnabled then
+            if stunned then
+                speed = 16
+            else
+                speed = sprinting and 32 or 16
+            end
+        end
+
+        if maxSpeedEnabled then
+            if stunned then
+                speed = 16
+            else
+                speed = sprinting and 32 or 16
+            end
+        end
+
+        if legitSpeedEnabled then
+            if stunned then
+                speed = 16
+            else
+                speed = sprinting and 46 or 20
+            end
+        end
+
+        applyWalkSpeed(speed)
+
+        local moving = hum.MoveDirection.Magnitude > 0.05
+        if sprinting and moving and not stunned then
+            playSprintAnim()
+        else
+            if sprintAnimPlaying then stopSprintAnim() end
+        end
+    end)
+end
+
+local function stopSpeedLoop()
+    if speedConn then
+        speedConn:Disconnect()
+        speedConn = nil
+    end
+    applyWalkSpeed(16)
+    if sprintAnimPlaying then stopSprintAnim() end
+end
+
+SpeedSection:Toggle({
+    Title = "No Stun",
+    Value = false,
+    Callback = function(v)
+        noStunEnabled = v
+        if v or maxSpeedEnabled or legitSpeedEnabled then
+            startSpeedLoop()
+        else
+            stopSpeedLoop()
+        end
+    end,
+})
+
+SpeedSection:Toggle({
+    Title = "Max Speed",
+    Value = false,
+    Callback = function(v)
+        maxSpeedEnabled = v
+        if v or noStunEnabled or legitSpeedEnabled then
+            startSpeedLoop()
+        else
+            stopSpeedLoop()
+        end
+    end,
+})
+
+SpeedSection:Toggle({
+    Title = "Legit Speed",
+    Value = false,
+    Callback = function(v)
+        legitSpeedEnabled = v
+        if v or noStunEnabled or maxSpeedEnabled then
+            startSpeedLoop()
+        else
+            stopSpeedLoop()
+        end
+    end,
+})
+
 -- ===== Visuals =====
 local VisSection1 = VisualsTab:Section({ Title = "Player ESP" })
 VisSection1:Toggle({ Title = "Enable ESP", Value = config.ESP_Enabled, Callback = function(v)
@@ -1833,13 +2180,6 @@ BTText.Parent = BTRect
 
 if Pride.Barrage then Pride.Barrage.SetUI(BTText, BTRect) end
 
-local VisSection8 = VisualsTab:Section({ Title = "Watermark" })
-VisSection8:Toggle({ Title = "Enable Watermark", Value = config.Watermark_Enabled, Callback = function(v)
-    config.Watermark_Enabled = v
-    WatermarkGui.Enabled = v
-    saveConfig()
-end })
-
 local VisSection9 = VisualsTab:Section({ Title = "Map" })
 local oldWaterOriginalColor = Color3.fromRGB(0, 0, 0)
 VisSection9:Toggle({ Title = "Old Water", Value = config.OldWater_Enabled, Callback = function(v)
@@ -1967,38 +2307,6 @@ end
 if config.HideNick_Enabled then enableHideNick() end
 
 -- ===== FPS + watermark =====
-local fpsFrames = 0
-local fpsLast = os.clock()
-RunService.RenderStepped:Connect(function()
-    fpsFrames = fpsFrames + 1
-end)
-
-local function getPingData()
-    local ping = 0
-    pcall(function()
-        local net = Stats and Stats.Network
-        if net and net.ServerStatsItem then
-            local item = net.ServerStatsItem["Data Ping"]
-            if item then ping = tonumber(item:GetValue()) or 0 end
-        end
-    end)
-    return ping
-end
-
-task.spawn(function()
-    while true do
-        task.wait(2)
-        if config.Watermark_Enabled then
-            local now = os.clock()
-            local fps = math.floor(fpsFrames / math.max(now - fpsLast, 0.001))
-            fpsFrames = 0
-            fpsLast = now
-            local ping = getPingData()
-            WMText.Text = string.format("Pride Hub %s | %d ms | %d FPS", player.Name, math.floor(ping), fps)
-        end
-    end
-end)
-
 task.spawn(function()
     while task.wait(2) do
         if config.HideNick_Enabled then hideNick() end
@@ -2222,6 +2530,7 @@ end)
 _G.PrideHubUnload = function()
     if Pride.SkinChanger then pcall(Pride.SkinChanger.Cleanup) end
     if Pride.Finishers then pcall(Pride.Finishers.Cleanup) end
+    if Pride.BeachBoy then pcall(Pride.BeachBoy.Cleanup) end
     if Pride.Emotes then pcall(Pride.Emotes.Cleanup) end
     if Pride.AutoFarm then pcall(Pride.AutoFarm.Cleanup) end
     if Pride.AutoSell then pcall(Pride.AutoSell.Cleanup) end
@@ -2229,6 +2538,8 @@ _G.PrideHubUnload = function()
     if Pride.ThreeDOff then pcall(Pride.ThreeDOff.Cleanup) end
     if Pride.StandPilot then pcall(Pride.StandPilot.Cleanup) end
     if Pride.TeleportSpots then pcall(Pride.TeleportSpots.Cleanup) end
+    if speedConn then pcall(function() speedConn:Disconnect() end) speedConn = nil end
+    if sprintAnimTrack then pcall(function() sprintAnimTrack:Stop(0) end) sprintAnimTrack = nil end
     if Pride.PlayersTab then pcall(Pride.PlayersTab.Cleanup) end
     if Pride.AntiTimeStop then pcall(Pride.AntiTimeStop.Stop) end
     if FlyState.Enabled then disableFly() end
