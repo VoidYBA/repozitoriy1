@@ -114,6 +114,7 @@ local config = {
     BeachBoy_BurstCalls = 1000,
     BeachBoy_BurstCooldown = 0.15,
     BeachBoy_AutoTarget = true,
+    IgnoreFriends = true,
 }
 
 local configPath = "PrideHub_V13_Config.json"
